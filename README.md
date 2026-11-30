@@ -126,8 +126,10 @@ Open a section:
    A game that is in the flash is marked in Retro-Go's game list, as with the other systems.
    The mark is the game's `.scummvm` file, which the core also copies to the flash (the list
    only looks for the file it shows). It is put there when the game is started: a game
-   copied before this version gets its mark the first time it is opened, and editing the
-   `.scummvm` file drops the mark until the game is opened again. The mark takes one erase
+   copied before this version gets its mark the first time it is opened. Editing the
+   `.scummvm` file can drop the mark until the game is opened again (the list finds it by
+   the file's name, date and size; an edit that keeps the size, `language=es` to
+   `language=en`, may keep it). The mark takes one erase
    block of the flash: 4 KB on most chips. On chips with 256 KB blocks (Spansion) it is not
    written, so games are not marked there. It is a hint, not a guarantee: after a copy
    cancelled half way, or once other games have pushed part of this one out of the flash, a
@@ -634,9 +636,11 @@ Abre una sección:
    Un juego que está en la flash sale marcado en la lista de juegos de Retro-Go, como en
    los demás sistemas. La marca es el fichero `.scummvm` del juego, que el core copia
    también a la flash (la lista solo busca el fichero que muestra). Se pone al arrancar el
-   juego: uno copiado antes de esta versión recibe su marca la primera vez que se abre, y
-   editar el fichero `.scummvm` quita la marca hasta que el juego se vuelva a abrir. La
-   marca ocupa un bloque de borrado de la flash: 4 KB en la mayoría de los chips. En los
+   juego: uno copiado antes de esta versión recibe su marca la primera vez que se abre.
+   Editar el fichero `.scummvm` puede quitar la marca hasta que el juego se vuelva a abrir
+   (la lista lo busca por nombre, fecha y tamaño del fichero; un cambio que no cambia el
+   tamaño, de `language=es` a `language=en`, puede conservarla). La marca ocupa un bloque
+   de borrado de la flash: 4 KB en la mayoría de los chips. En los
    chips con bloques de 256 KB (Spansion) no se escribe, así que ahí los juegos no salen
    marcados. Es una pista, no una garantía: tras una copia cancelada a medias, o cuando
    otros juegos han echado de la flash parte de este, un juego marcado puede arrancar con
