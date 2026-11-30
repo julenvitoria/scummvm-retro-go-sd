@@ -18220,7 +18220,7 @@ index 390fa777645..755dc2ae726 100644
  	uint32 feetY = readS.readUint32LE();
  	uint32 musicId = readS.readUint32LE();
 diff --git a/engines/sword2/screen.cpp b/engines/sword2/screen.cpp
-index 22d36f1675f..84844efe0d6 100644
+index 22d36f1675f..e2cccff9fe7 100644
 --- a/engines/sword2/screen.cpp
 +++ b/engines/sword2/screen.cpp
 @@ -42,6 +42,10 @@
@@ -18234,7 +18234,7 @@ index 22d36f1675f..84844efe0d6 100644
  namespace Sword2 {
  
  Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
-@@ -62,9 +66,21 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -62,9 +66,23 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  	if (!_dirtyGrid)
  		error("Could not initialize dirty grid");
  
@@ -18248,6 +18248,8 @@ index 22d36f1675f..84844efe0d6 100644
 +	_gwMatchCopy = nullptr;
 +	_gwMaskSrc = nullptr;
 +	_gwMaskRows = nullptr;
++	_gwLine = nullptr;
++	_gwLineSize = 0;
 +#else
  	_buffer = (byte *)malloc(width * height);
  	if (!_buffer)
@@ -18256,7 +18258,7 @@ index 22d36f1675f..84844efe0d6 100644
  
  	for (int i = 0; i < ARRAYSIZE(_blockSurfaces); i++)
  		_blockSurfaces[i] = nullptr;
-@@ -109,6 +125,11 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -109,6 +127,12 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  
  Screen::~Screen() {
  	flushPsxScrCache();
@@ -18264,11 +18266,12 @@ index 22d36f1675f..84844efe0d6 100644
 +	gwAdoptWhole(nullptr, 0);
 +	free(_gwMatchCopy);
 +	free(_gwMaskRows);
++	free(_gwLine);
 +#endif
  	free(_buffer);
  	free(_dirtyGrid);
  	closeBackgroundLayer();
-@@ -204,6 +225,12 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -204,6 +228,12 @@ void Screen::updateDisplay(bool redrawScene) {
  		// than optimal, but at least we can try to be intelligent
  		// about updating the screen afterwards.
  
@@ -18281,7 +18284,7 @@ index 22d36f1675f..84844efe0d6 100644
  		if (_needFullRedraw) {
  			// Update the entire screen. This is necessary when
  			// scrolling, fading, etc.
-@@ -257,7 +284,11 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -257,7 +287,11 @@ void Screen::updateDisplay(bool redrawScene) {
   */
  
  void Screen::clearScene() {
@@ -18294,7 +18297,7 @@ index 22d36f1675f..84844efe0d6 100644
  }
  
 diff --git a/engines/sword2/screen.h b/engines/sword2/screen.h
-index 01480b95479..2bd9c91ccf5 100644
+index 01480b95479..aff01a71e9d 100644
 --- a/engines/sword2/screen.h
 +++ b/engines/sword2/screen.h
 @@ -50,6 +50,14 @@
@@ -18328,7 +18331,7 @@ index 01480b95479..2bd9c91ccf5 100644
  
  	uint8 _fadeStatus;
  	int32 _fadeStartTime;
-@@ -341,6 +357,22 @@ private:
+@@ -341,6 +357,26 @@ private:
  	uint16 _yScale[SCALE_MAXHEIGHT];
  
  	void blitBlockSurface(BlockSurface *s, Common::Rect *r, Common::Rect *clipRect);
@@ -18347,6 +18350,10 @@ index 01480b95479..2bd9c91ccf5 100644
 +	uint32 *_gwMaskRows;
 +	int _gwMaskW, _gwMaskH;
 +	void gwMaskRow(byte *out, int row, int a, int b);
++	// a sprite at its own size, decoded a row at a time straight into the view
++	int32 gwDrawUnscaled(SpriteInfo *s);
++	byte *_gwLine;
++	int _gwLineSize;
 +#endif
  
  	uint16 _layer;
@@ -18396,7 +18403,7 @@ index 823ffc14201..ae8a66dc24b 100644
  		// In PSX version we have nothing to skip here, as data starts
  		// right away.
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
-index d830e5f9a86..d393e69c3b4 100644
+index d830e5f9a86..60a68c68d63 100644
 --- a/engines/sword2/sprite.cpp
 +++ b/engines/sword2/sprite.cpp
 @@ -24,6 +24,7 @@
@@ -18538,7 +18545,133 @@ index d830e5f9a86..d393e69c3b4 100644
  
  /**
   * Destroys a surface.
-@@ -715,7 +826,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -481,6 +592,113 @@ void Screen::deleteSurface(byte *surface) {
+ // FIXME: I'm sure this could be optimized. There's plenty of data copying and
+ // mallocing here.
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: a sprite drawn at its own size (all but the actors, which are scaled) is not
++// decoded into a buffer of its size first (256 KB for a full-screen one, and as much again to
++// mirror it) but a row at a time, the rows and pixels the half-size view shows.
++int32 Screen::gwDrawUnscaled(SpriteInfo *s) {
++	const int w = s->w, h = s->h;
++	int x0 = s->x, y0 = s->y + MENUDEEP;
++	if (!(s->type & RDSPR_DISPLAYALIGN)) {
++		x0 += _parallaxScrollX - _scrollX;
++		y0 += _parallaxScrollY - _scrollY;
++	}
++	if (x0 > RENDERWIDE || y0 > RENDERDEEP + MENUDEEP || x0 + w < 0 || y0 + h < MENUDEEP)
++		return RD_OK;
++	const int top = MAX<int>(y0, MENUDEEP), bottom = MIN<int>(y0 + h, RENDERDEEP + MENUDEEP);
++	int left = MAX(x0, 0), right = MIN<int>(x0 + w, RENDERWIDE);
++	left += left & 1;
++	if (left >= right)
++		return RD_OK;
++
++	const bool raw = (s->type & RDSPR_NOCOMPRESSION) != 0;
++	const bool rle16 = !raw && (s->type & 0xff00) == RDSPR_RLE16;
++	if (!raw && w > _gwLineSize) {
++		free(_gwLine);
++		_gwLineSize = 0;
++		_gwLine = (byte *)malloc(w);
++		if (!_gwLine)
++			return RDERR_OUTOFMEMORY;
++		_gwLineSize = w;
++	}
++	const bool flip = (s->type & RDSPR_FLIP) != 0;
++	const bool shade = (_renderCaps & RDBLTFX_SHADOWBLEND) && (_lightMask || _gwMaskSrc) && (s->type & RDSPR_SHADOW);
++	const bool blend = (s->type & RDSPR_BLEND) != 0, trans = (s->type & RDSPR_TRANS) != 0;
++	const uint8 bn = s->blend >> 8;
++	const byte *p = s->data, *colTable = s->colorTable;
++	int phase = 0, k = 0;
++	byte maskLine[GW_W + 2];
++
++	for (int y = 0; y < h; y++) {
++		const int ly = y0 + y;
++		if (ly >= bottom)
++			break;
++		const bool wanted = ly >= top && !(ly & 1);
++		const byte *line;
++		if (raw) {
++			line = s->data + y * w;
++		} else {
++			// this row out of the runs (a flat one, then a raw one, and so on)
++			byte *d = wanted ? _gwLine : nullptr;
++			for (int remaining = w; remaining > 0;) {
++				const int n = *p;
++				if (k >= n) {
++					p += !n ? 1 : !phase ? 2 : rle16 ? 1 + (n + 1) / 2 : 1 + n;
++					phase ^= 1;
++					k = 0;
++					continue;
++				}
++				const int t = MIN(n - k, remaining);
++				if (d) {
++					if (!phase)
++						memset(d, p[1], t);
++					else if (!rle16)
++						memcpy(d, p + 1 + k, t);
++					else
++						for (int q = 0; q < t; q++) {
++							const byte b = p[1 + (k + q) / 2];
++							d[q] = colTable[((k + q) & 1) ? (b & 0x0f) : (b >> 4)];
++						}
++					d += t;
++				}
++				k += t;
++				remaining -= t;
++			}
++			line = _gwLine;
++		}
++		if (!wanted)
++			continue;
++
++		const byte *lm = nullptr;
++		if (shade) {
++			if (_gwMaskSrc) {
++				gwMaskRow(maskLine, ly + _scrollY - MENUDEEP, left + _scrollX, right + _scrollX);
++				lm = maskLine - ((left + _scrollX) >> 1);
++			} else
++				lm = _lightMask + ((ly + _scrollY - MENUDEEP) >> 1) * ((_locationWide + 1) / 2);
++		}
++		byte *d = _buffer + (ly >> 1) * GW_W + (left >> 1);
++		for (int lx = left; lx < right; lx += 2, d++) {
++			byte c = line[flip ? w - 1 - (lx - x0) : lx - x0];
++			if (!c && (trans || blend))
++				continue;
++			if (lm && c) {
++				const byte m = lm[(lx + _scrollX) >> 1];
++				if (m)
++					c = quickMatch(((32 - m) * _palette[c * 3 + 0]) >> 5, ((32 - m) * _palette[c * 3 + 1]) >> 5,
++					               ((32 - m) * _palette[c * 3 + 2]) >> 5);
++			}
++			if (blend)
++				c = quickMatch((_palette[c * 3 + 0] * bn + _palette[*d * 3 + 0] * (8 - bn)) >> 3,
++				               (_palette[c * 3 + 1] * bn + _palette[*d * 3 + 1] * (8 - bn)) >> 3,
++				               (_palette[c * 3 + 2] * bn + _palette[*d * 3 + 2] * (8 - bn)) >> 3);
++			*d = c;
++		}
++	}
++	return RD_OK;
++}
++#endif
++
+ int32 Screen::drawSprite(SpriteInfo *s) {
+ 	byte *src, *dst;
+ 	byte *sprite, *newSprite;
+@@ -490,6 +708,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 	bool freeSprite = false;
+ 	Common::Rect rd, rs;
+ 
++#ifdef GW_SWORD2_SLIM
++	if (s->scale == 0 || s->scale == 256)
++		return gwDrawUnscaled(s);
++#endif
++
+ 	// -----------------------------------------------------------------
+ 	// Decompression and mirroring
+ 	// -----------------------------------------------------------------
+@@ -715,7 +938,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  
  		// We cannot use good scaling for PSX version, as we are missing
  		// some required data.
@@ -18550,7 +18683,7 @@ index d830e5f9a86..d393e69c3b4 100644
  			scaleImageGood(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h, _buffer, rd.left, rd.top);
  		else
  			scaleImageFast(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h);
-@@ -736,7 +851,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -736,7 +963,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	// Light masking makes use of palette match table, so it's unavailable
  	// in PSX version.
  
@@ -18562,7 +18695,7 @@ index d830e5f9a86..d393e69c3b4 100644
  		byte *lightMap;
  
  		// Make sure that we never apply the shadow to the original
-@@ -751,6 +870,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -751,6 +982,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  		}
  
  		src = sprite + rs.top * srcPitch + rs.left;
@@ -18596,7 +18729,7 @@ index d830e5f9a86..d393e69c3b4 100644
  		lightMap = _lightMask + (rd.top + _scrollY - MENUDEEP) * _locationWide + rd.left + _scrollX;
  
  		for (i = 0; i < rs.height(); i++) {
-@@ -765,6 +911,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -765,6 +1023,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  			src += srcPitch;
  			lightMap += _locationWide;
  		}
@@ -18604,7 +18737,7 @@ index d830e5f9a86..d393e69c3b4 100644
  	}
  
  	// -----------------------------------------------------------------
-@@ -774,6 +921,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -774,6 +1033,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	src = sprite + rs.top * srcPitch + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
@@ -18639,7 +18772,7 @@ index d830e5f9a86..d393e69c3b4 100644
  	if (s->type & RDSPR_BLEND) {
  		// The original code had two different blending cases. One for
  		// s->blend & 0x01 and one for s->blend & 0x02. However, the
-@@ -843,6 +1018,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -843,6 +1130,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	return RD_OK;
  }
  
@@ -18712,7 +18845,7 @@ index d830e5f9a86..d393e69c3b4 100644
  /**
   * Opens the light masking sprite for a room.
   */
-@@ -856,6 +1097,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -856,6 +1209,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
  	if (_lightMask)
  		return RDERR_NOTCLOSED;
  
@@ -18761,7 +18894,7 @@ index d830e5f9a86..d393e69c3b4 100644
  	_lightMask = (byte *)malloc(s->w * s->h);
  	if (!_lightMask)
  		return RDERR_OUTOFMEMORY;
-@@ -874,6 +1157,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -874,6 +1269,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
   */
  
  int32 Screen::closeLightMask() {
