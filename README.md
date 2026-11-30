@@ -132,7 +132,7 @@ Open a section:
    `language=en`, may keep it). The mark takes one erase
    block of the flash: 4 KB on most chips. On chips with 256 KB blocks (Spansion) it is not
    written, so games are not marked there. It is a hint, not a guarantee: after a copy
-   cancelled half way, or once other games have pushed part of this one out of the flash, a
+   cancelled with B, or once other games have pushed part of this one out of the flash, a
    marked game may still start with a copy.
 5. **CD audio tracks** (`track1.mp3`, `track2.flac`…: the music, and in some games the
    speech): FLAC, MP3 and Ogg Vorbis all work. **FLAC with a seek table is the best choice.**
@@ -642,7 +642,7 @@ Abre una sección:
    tamaño, de `language=es` a `language=en`, puede conservarla). La marca ocupa un bloque
    de borrado de la flash: 4 KB en la mayoría de los chips. En los
    chips con bloques de 256 KB (Spansion) no se escribe, así que ahí los juegos no salen
-   marcados. Es una pista, no una garantía: tras una copia cancelada a medias, o cuando
+   marcados. Es una pista, no una garantía: tras una copia cancelada con B, o cuando
    otros juegos han echado de la flash parte de este, un juego marcado puede arrancar con
    una copia.
 5. **Pistas de audio de CD** (`track1.mp3`, `track2.flac`…: la música, y en algunos juegos
