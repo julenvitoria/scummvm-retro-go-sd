@@ -17360,6 +17360,69 @@ index 399898c153b..cebf71e3da7 100644
  					if (_pocketStatus[menu][i] != MAXMENUANIMS) {
  						_vm->_screen->scaleImageFast(
  							dst, screenWide, r2.right - r2.left, r2.bottom - r2.top,
+diff --git a/engines/sword2/palette.cpp b/engines/sword2/palette.cpp
+index a2b282e8123..f08b430a6af 100644
+--- a/engines/sword2/palette.cpp
++++ b/engines/sword2/palette.cpp
+@@ -40,6 +40,23 @@ namespace Sword2 {
+  * Start layer palette fading up
+  */
+ 
++#ifdef GW_SWORD2_SLIM
++void Screen::gwSetMatchTable(uint32 res, byte *file) {
++	if (_vm->_resman->gwInFlash(res)) {
++		free(_gwMatchCopy);
++		_gwMatchCopy = nullptr;
++		_paletteMatch = _vm->fetchPaletteMatchTable(file);
++		return;
++	}
++	if (!_gwMatchCopy)
++		_gwMatchCopy = (byte *)malloc(PALTABLESIZE);
++	if (!_gwMatchCopy)
++		error("Broken Sword II: no memory for the palette table (the room is not in the flash)");
++	memcpy(_gwMatchCopy, _vm->fetchPaletteMatchTable(file), PALTABLESIZE);
++	_paletteMatch = _gwMatchCopy;
++}
++#endif
++
+ void Screen::startNewPalette() {
+ 	// If the screen is still fading down then wait for black - could
+ 	// happen when everythings cached into a large memory model
+@@ -50,7 +67,11 @@ void Screen::startNewPalette() {
+ 	// Don't fetch palette match table while using PSX version,
+ 	// because it is not present.
+ 	if (!Sword2Engine::isPsx())
++#ifdef GW_SWORD2_SLIM
++		gwSetMatchTable(_thisScreen.background_layer_id, screenFile);
++#else
+ 		memcpy(_paletteMatch, _vm->fetchPaletteMatchTable(screenFile), PALTABLESIZE);
++#endif
+ 
+ 	_vm->fetchPalette(screenFile, _palette);
+ 	setPalette(0, 256, _palette, RDPAL_FADE);
+@@ -129,7 +150,11 @@ void Screen::setFullPalette(int32 palRes) {
+ 			// Do not fetch palette match table when using PSX version,
+ 			// because it is not present.
+ 			if (!Sword2Engine::isPsx())
++#ifdef GW_SWORD2_SLIM
++				gwSetMatchTable(_thisScreen.background_layer_id, data);
++#else
+ 				memcpy(_paletteMatch, _vm->fetchPaletteMatchTable(data), PALTABLESIZE);
++#endif
+ 
+ 			_vm->fetchPalette(data, _palette);
+ 			setPalette(0, 256, _palette, RDPAL_INSTANT);
+@@ -154,6 +179,10 @@ void Screen::setFullPalette(int32 palRes) {
+ // linker complained when I tried to use it in sprite.cpp.
+ 
+ uint8 Screen::quickMatch(uint8 r, uint8 g, uint8 b) {
++#ifdef GW_SWORD2_SLIM
++	if (!_paletteMatch)
++		return 0;
++#endif
+ 	return _paletteMatch[((int32)(r >> 2) << 12) + ((int32)(g >> 2) << 6) + (b >> 2)];
+ }
+ 
 diff --git a/engines/sword2/render.cpp b/engines/sword2/render.cpp
 index 582aadd667a..c1e11583d8f 100644
 --- a/engines/sword2/render.cpp
@@ -17683,7 +17746,7 @@ index a290e756b33..7de1e6103d6 100644
  	}
  }
 diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
-index b12fb2b74fa..554c6090d45 100644
+index b12fb2b74fa..ea417daac1a 100644
 --- a/engines/sword2/resman.h
 +++ b/engines/sword2/resman.h
 @@ -28,7 +28,13 @@ namespace Common {
@@ -17710,8 +17773,18 @@ index b12fb2b74fa..554c6090d45 100644
  };
  
  struct ResourceFile {
+@@ -84,6 +93,9 @@ public:
+ 	Resource *getResList() { return _resList; }
+ 
+ 	byte *openResource(uint32 res, bool dump = false);
++#ifdef GW_SWORD2_SLIM
++	bool gwInFlash(uint32 res) { return _resList[res].ptr && _resList[res].gwFlash; }
++#endif
+ 	void closeResource(uint32 res);
+ 
+ 	bool checkValid(uint32 res);
 diff --git a/engines/sword2/screen.cpp b/engines/sword2/screen.cpp
-index 22d36f1675f..473fa2fbead 100644
+index 22d36f1675f..65906d47b97 100644
 --- a/engines/sword2/screen.cpp
 +++ b/engines/sword2/screen.cpp
 @@ -42,6 +42,10 @@
@@ -17725,7 +17798,7 @@ index 22d36f1675f..473fa2fbead 100644
  namespace Sword2 {
  
  Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
-@@ -62,9 +66,17 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -62,9 +66,19 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  	if (!_dirtyGrid)
  		error("Could not initialize dirty grid");
  
@@ -17735,6 +17808,8 @@ index 22d36f1675f..473fa2fbead 100644
 +		error("Could not initialize display");
 +	gwAdoptWhole(_buffer, GW_W * GW_H);
 +	memset(_gwOpaque, 0, sizeof(_gwOpaque));
++	_paletteMatch = nullptr;
++	_gwMatchCopy = nullptr;
 +#else
  	_buffer = (byte *)malloc(width * height);
  	if (!_buffer)
@@ -17743,17 +17818,18 @@ index 22d36f1675f..473fa2fbead 100644
  
  	for (int i = 0; i < ARRAYSIZE(_blockSurfaces); i++)
  		_blockSurfaces[i] = nullptr;
-@@ -109,6 +121,9 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -109,6 +123,10 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  
  Screen::~Screen() {
  	flushPsxScrCache();
 +#ifdef GW_SWORD2_SLIM
 +	gwAdoptWhole(nullptr, 0);
++	free(_gwMatchCopy);
 +#endif
  	free(_buffer);
  	free(_dirtyGrid);
  	closeBackgroundLayer();
-@@ -204,6 +219,12 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -204,6 +222,12 @@ void Screen::updateDisplay(bool redrawScene) {
  		// than optimal, but at least we can try to be intelligent
  		// about updating the screen afterwards.
  
@@ -17766,7 +17842,7 @@ index 22d36f1675f..473fa2fbead 100644
  		if (_needFullRedraw) {
  			// Update the entire screen. This is necessary when
  			// scrolling, fading, etc.
-@@ -257,7 +278,11 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -257,7 +281,11 @@ void Screen::updateDisplay(bool redrawScene) {
   */
  
  void Screen::clearScene() {
@@ -17779,7 +17855,7 @@ index 22d36f1675f..473fa2fbead 100644
  }
  
 diff --git a/engines/sword2/screen.h b/engines/sword2/screen.h
-index 01480b95479..bc889b20fac 100644
+index 01480b95479..958818baafe 100644
 --- a/engines/sword2/screen.h
 +++ b/engines/sword2/screen.h
 @@ -50,6 +50,14 @@
@@ -17797,7 +17873,23 @@ index 01480b95479..bc889b20fac 100644
  #define CELLWIDE         10
  #define CELLDEEP         20
  
-@@ -341,6 +349,17 @@ private:
+@@ -239,7 +247,15 @@ private:
+ 	uint16 _gridDeep;
+ 
+ 	byte _palette[256 * 3];
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: 256 KB that are in the room's resource: used where they lie in the flash
++	// (a copy in the heap only when that cluster is not there)
++	const byte *_paletteMatch;
++	byte *_gwMatchCopy;
++	void gwSetMatchTable(uint32 res, byte *file);
++#else
+ 	byte _paletteMatch[PALTABLESIZE];
++#endif
+ 
+ 	uint8 _fadeStatus;
+ 	int32 _fadeStartTime;
+@@ -341,6 +357,17 @@ private:
  	uint16 _yScale[SCALE_MAXHEIGHT];
  
  	void blitBlockSurface(BlockSurface *s, Common::Rect *r, Common::Rect *clipRect);
