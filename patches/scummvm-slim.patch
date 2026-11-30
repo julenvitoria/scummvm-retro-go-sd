@@ -17249,7 +17249,7 @@ index 5cc7d430465..8b8ea11dbfb 100644
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
 diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
-index a7319a02862..5ec96597f6a 100644
+index a7319a02862..ce488c4f026 100644
 --- a/engines/sword2/animation.cpp
 +++ b/engines/sword2/animation.cpp
 @@ -22,6 +22,11 @@
@@ -17264,7 +17264,7 @@ index a7319a02862..5ec96597f6a 100644
  #include "common/mutex.h"
  #include "common/system.h"
  #include "common/textconsole.h"
-@@ -414,6 +419,169 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -414,6 +419,246 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -17292,6 +17292,20 @@ index a7319a02862..5ec96597f6a 100644
 +		vm->_sound->playMovieSound(leadIn, kLeadInSound);
 +	const int leadOutFrame = frames > 60 ? frames - 60 : frames;
 +	uint32 curText = 0;
++	// the line's text, when subtitles are on (or the line has no voice): at the bottom of the
++	// screen, below the film where it fits. The film's rows under it are kept aside and put
++	// back before the next frame's changes are applied, then the text is drawn again.
++	byte *textMem = nullptr, *under = nullptr;
++	int textW = 0, textH = 0, textX = 0, textY = 0;
++	byte white = 255, black = 0;
++	auto closeText = [&](Graphics::Surface *scr) {
++		if (under && scr)
++			for (int j = 0; j < textH; j++)
++				memcpy(scr->getBasePtr(0, textY + j), under + j * scr->w, scr->w);
++		free(under);
++		free(textMem);
++		under = textMem = nullptr;
++	};
 +
 +	{
 +		Graphics::Surface *s = sys->lockScreen();
@@ -17331,13 +17345,39 @@ index a7319a02862..5ec96597f6a 100644
 +	bool skipped = false, broken = false;
 +	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
 +		// the sequence's lines, spoken at their frames
-+		if (curText < numTexts && k >= texts[curText]._endFrame)
++		if (curText < numTexts && k >= texts[curText]._endFrame) {
++			Graphics::Surface *scr = sys->lockScreen();
++			closeText(scr);
++			sys->unlockScreen();
 +			curText++;
++		}
 +		if (curText < numTexts && k >= texts[curText]._startFrame && !texts[curText]._played) {
 +			MovieText *text = &texts[curText];
 +			uint32 res = text->_textNumber / SIZE;
 +			byte *textData = vm->fetchTextLine(vm->_resman->openResource(res), text->_textNumber & 0xffff);
 +			text->_speechId = READ_LE_UINT16(textData);
++			if (vm->getSubtitles() || !text->_speechId) {
++				Graphics::Surface *scr = sys->lockScreen();
++				closeText(scr);
++				textMem = vm->_fontRenderer->makeTextSprite(textData + 2, 600, 255, vm->_speechFontId, 1);
++				if (textMem) {
++					FrameHeader frame;
++					frame.read(textMem);
++					textW = (frame.width + 1) / 2;
++					textH = MIN<int>((frame.height + 1) / 2, scr->h);
++					textX = MAX(0, (scr->w - textW) / 2);
++					textY = scr->h - textH;
++					under = (byte *)malloc(scr->w * textH);
++					if (under)
++						for (int j = 0; j < textH; j++)
++							memcpy(under + j * scr->w, scr->getBasePtr(0, textY + j), scr->w);
++					else {
++						free(textMem);
++						textMem = nullptr;
++					}
++				}
++				sys->unlockScreen();
++			}
 +			vm->_resman->closeResource(res);
 +			if (text->_speechId && !vm->_sound->isSpeechMute())
 +				vm->_sound->playCompSpeech(text->_speechId, 16, 0);
@@ -17356,6 +17396,12 @@ index a7319a02862..5ec96597f6a 100644
 +			if (!copyOut(pal, 768))
 +				break;
 +			sys->getPaletteManager()->setPalette(pal, 0, 256);
++			int lo = 1000, hi = -1;
++			for (int c = 0; c < 256; c++) {
++				int v = pal[c * 3] + pal[c * 3 + 1] + pal[c * 3 + 2];
++				if (v < lo) { lo = v; black = c; }
++				if (v > hi) { hi = v; white = c; }
++			}
 +		}
 +		byte nb[2];
 +		if (!copyOut(nb, 2))
@@ -17370,6 +17416,9 @@ index a7319a02862..5ec96597f6a 100644
 +			audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
 +
 +		Graphics::Surface *s = sys->lockScreen();
++		if (under)
++			for (int j = 0; j < textH; j++)
++				memcpy(s->getBasePtr(0, textY + j), under + j * s->w, s->w);
 +		const int x0 = (s->w - w) / 2, y0 = (s->h - h) / 2;
 +		int x = 0, y = 0;
 +		auto advance = [&](int c) { x += c; while (x >= w) { x -= w; y++; } };
@@ -17401,6 +17450,33 @@ index a7319a02862..5ec96597f6a 100644
 +			if (broken)
 +				break;
 +		}
++		if (under && textMem) {
++			// (the picture as it is now, kept; then the text over it, every other pixel of it)
++			FrameHeader frame;
++			frame.read(textMem);
++			const byte *src = textMem + FrameHeader::size();
++			for (int j = 0; j < textH; j++) {
++				byte *d = (byte *)s->getBasePtr(0, textY + j);
++				memcpy(under + j * s->w, d, s->w);
++				// (each pixel white if any of the four it stands for is, else black if any is:
++				// every other pixel of the letters is hard to read)
++				const byte *row = src + 2 * j * frame.width;
++				const byte *row2 = 2 * j + 1 < frame.height ? row + frame.width : row;
++				for (int i = 0; i < textW && textX + i < s->w; i++) {
++					const int a = 2 * i, b2 = a + 1 < frame.width ? a + 1 : a;
++					const byte q[4] = { row[a], row[b2], row2[a], row2[b2] };
++					bool ink = false, edge = false;
++					for (int t = 0; t < 4; t++) {
++						if (q[t] == 1)
++							edge = true;
++						else if (q[t])
++							ink = true;
++					}
++					if (ink || edge)
++						d[textX + i] = ink ? white : black;
++				}
++			}
++		}
 +		sys->unlockScreen();
 +		copyOut(nullptr, left + got - at);
 +
@@ -17419,6 +17495,7 @@ index a7319a02862..5ec96597f6a 100644
 +			sys->delayMillis(5);
 +		}
 +	}
++	closeText(nullptr);
 +	if (audio) {
 +		audio->finish();
 +		sys->getMixer()->stopHandle(handle);
@@ -18431,18 +18508,19 @@ index 823ffc14201..ae8a66dc24b 100644
  		// In PSX version we have nothing to skip here, as data starts
  		// right away.
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
-index d830e5f9a86..60a68c68d63 100644
+index d830e5f9a86..66222e4c4ce 100644
 --- a/engines/sword2/sprite.cpp
 +++ b/engines/sword2/sprite.cpp
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,8 @@
  #include "common/endian.h"
  
  #include "sword2/sword2.h"
 +#include "sword2/memory.h"
++#include "sword2/maketext.h"
  #include "sword2/defs.h"
  #include "sword2/screen.h"
  
-@@ -368,6 +369,111 @@ void Screen::recomposeCompPsxSprite(SpriteInfo *s) {
+@@ -368,6 +370,111 @@ void Screen::recomposeCompPsxSprite(SpriteInfo *s) {
   * @return RD_OK, or an error code
   */
  
@@ -18554,7 +18632,7 @@ index d830e5f9a86..60a68c68d63 100644
  int32 Screen::createSurface(SpriteInfo *s, byte **sprite) {
  	*sprite = (byte *)malloc(s->w * s->h);
  	if (!*sprite)
-@@ -435,6 +541,10 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
+@@ -435,6 +542,10 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
  	if (rd.width() <= 0 || rd.height() <= 0)
  		return;
  
@@ -18565,7 +18643,7 @@ index d830e5f9a86..60a68c68d63 100644
  	src = surface + rs.top * s->w + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
-@@ -451,6 +561,7 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
+@@ -451,6 +562,7 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
  
  	updateRect(&rd);
  }
@@ -18573,7 +18651,7 @@ index d830e5f9a86..60a68c68d63 100644
  
  /**
   * Destroys a surface.
-@@ -481,6 +592,113 @@ void Screen::deleteSurface(byte *surface) {
+@@ -481,6 +593,129 @@ void Screen::deleteSurface(byte *surface) {
  // FIXME: I'm sure this could be optimized. There's plenty of data copying and
  // mallocing here.
  
@@ -18663,8 +18741,24 @@ index d830e5f9a86..60a68c68d63 100644
 +				lm = _lightMask + ((ly + _scrollY - MENUDEEP) >> 1) * ((_locationWide + 1) / 2);
 +		}
 +		byte *d = _buffer + (ly >> 1) * GW_W + (left >> 1);
++		// (a text, every other pixel of which is hard to read: each pixel of the view is the
++		// letter's colour if any of the four it stands for is, else the border's if any is)
++		const bool text = s->isText && raw && !flip;
++		const byte *line2 = text && y + 1 < h ? line + w : line;
 +		for (int lx = left; lx < right; lx += 2, d++) {
 +			byte c = line[flip ? w - 1 - (lx - x0) : lx - x0];
++			if (text) {
++				const int sx = lx - x0, sx2 = sx + 1 < w ? sx + 1 : sx;
++				const byte q[4] = { c, line[sx2], line2[sx], line2[sx2] };
++				byte ink = 0, edge = 0;
++				for (int t = 0; t < 4; t++) {
++					if (q[t] && q[t] != BORDER_PEN)
++						ink = q[t];
++					else if (q[t])
++						edge = q[t];
++				}
++				c = ink ? ink : edge;
++			}
 +			if (!c && (trans || blend))
 +				continue;
 +			if (lm && c) {
@@ -18687,7 +18781,7 @@ index d830e5f9a86..60a68c68d63 100644
  int32 Screen::drawSprite(SpriteInfo *s) {
  	byte *src, *dst;
  	byte *sprite, *newSprite;
-@@ -490,6 +708,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -490,6 +725,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	bool freeSprite = false;
  	Common::Rect rd, rs;
  
@@ -18699,7 +18793,7 @@ index d830e5f9a86..60a68c68d63 100644
  	// -----------------------------------------------------------------
  	// Decompression and mirroring
  	// -----------------------------------------------------------------
-@@ -715,7 +938,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -715,7 +955,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  
  		// We cannot use good scaling for PSX version, as we are missing
  		// some required data.
@@ -18711,7 +18805,7 @@ index d830e5f9a86..60a68c68d63 100644
  			scaleImageGood(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h, _buffer, rd.left, rd.top);
  		else
  			scaleImageFast(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h);
-@@ -736,7 +963,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -736,7 +980,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	// Light masking makes use of palette match table, so it's unavailable
  	// in PSX version.
  
@@ -18723,7 +18817,7 @@ index d830e5f9a86..60a68c68d63 100644
  		byte *lightMap;
  
  		// Make sure that we never apply the shadow to the original
-@@ -751,6 +982,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -751,6 +999,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  		}
  
  		src = sprite + rs.top * srcPitch + rs.left;
@@ -18757,7 +18851,7 @@ index d830e5f9a86..60a68c68d63 100644
  		lightMap = _lightMask + (rd.top + _scrollY - MENUDEEP) * _locationWide + rd.left + _scrollX;
  
  		for (i = 0; i < rs.height(); i++) {
-@@ -765,6 +1023,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -765,6 +1040,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  			src += srcPitch;
  			lightMap += _locationWide;
  		}
@@ -18765,7 +18859,7 @@ index d830e5f9a86..60a68c68d63 100644
  	}
  
  	// -----------------------------------------------------------------
-@@ -774,6 +1033,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -774,6 +1050,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	src = sprite + rs.top * srcPitch + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
@@ -18800,7 +18894,7 @@ index d830e5f9a86..60a68c68d63 100644
  	if (s->type & RDSPR_BLEND) {
  		// The original code had two different blending cases. One for
  		// s->blend & 0x01 and one for s->blend & 0x02. However, the
-@@ -843,6 +1130,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -843,6 +1147,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	return RD_OK;
  }
  
@@ -18873,7 +18967,7 @@ index d830e5f9a86..60a68c68d63 100644
  /**
   * Opens the light masking sprite for a room.
   */
-@@ -856,6 +1209,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -856,6 +1226,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
  	if (_lightMask)
  		return RDERR_NOTCLOSED;
  
@@ -18922,7 +19016,7 @@ index d830e5f9a86..60a68c68d63 100644
  	_lightMask = (byte *)malloc(s->w * s->h);
  	if (!_lightMask)
  		return RDERR_OUTOFMEMORY;
-@@ -874,6 +1269,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -874,6 +1286,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
   */
  
  int32 Screen::closeLightMask() {
