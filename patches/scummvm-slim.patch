@@ -17248,6 +17248,213 @@ index 5cc7d430465..8b8ea11dbfb 100644
  
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
+diff --git a/engines/sword2/memory.cpp b/engines/sword2/memory.cpp
+index e0c1cf00332..5294b138f85 100644
+--- a/engines/sword2/memory.cpp
++++ b/engines/sword2/memory.cpp
+@@ -189,6 +189,27 @@ int16 MemoryManager::findInsertionPointInIndex(byte *ptr) {
+ 	return n;
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: a resource used where it lies in the flash is a block like any other for
++// encodePtr()/decodePtr() (the scripts hold pointers into resources), but takes no memory
++byte *MemoryManager::gwAdopt(byte *ptr, uint32 size, int16 uid) {
++	assert(_idStackPtr > 0);
++	int16 id = _idStack[--_idStackPtr];
++	_memBlocks[id].id = id;
++	_memBlocks[id].uid = uid;
++	_memBlocks[id].ptr = ptr;
++	_memBlocks[id].size = size;
++	_memBlocks[id].gwExt = true;
++	int16 idx = findInsertionPointInIndex(ptr);
++	assert(idx != -1);
++	for (int i = _numBlocks; i > idx; i--)
++		_memBlockIndex[i] = _memBlockIndex[i - 1];
++	_memBlockIndex[idx] = &_memBlocks[id];
++	_numBlocks++;
++	return ptr;
++}
++#endif
++
+ byte *MemoryManager::memAlloc(uint32 size, int16 uid) {
+ 	assert(_idStackPtr > 0);
+ 
+@@ -204,6 +225,9 @@ byte *MemoryManager::memAlloc(uint32 size, int16 uid) {
+ 	_memBlocks[id].uid = uid;
+ 	_memBlocks[id].ptr = ptr;
+ 	_memBlocks[id].size = size;
++#ifdef GW_SWORD2_SLIM
++	_memBlocks[id].gwExt = false;
++#endif
+ 
+ 	// Update the memory block index.
+ 	int16 idx = findInsertionPointInIndex(ptr);
+@@ -232,6 +256,11 @@ void MemoryManager::memFree(byte *ptr) {
+ 	_idStack[_idStackPtr++] = _memBlockIndex[idx]->id;
+ 
+ 	// Release the memory block
++#ifdef GW_SWORD2_SLIM
++	if (_memBlockIndex[idx]->gwExt)
++		_totAlloc += _memBlockIndex[idx]->size;      // (was never counted)
++	else
++#endif
+ 	free(_memBlockIndex[idx]->ptr);
+ 	_memBlockIndex[idx]->ptr = nullptr;
+ 
+diff --git a/engines/sword2/memory.h b/engines/sword2/memory.h
+index 640b3f57de0..5a0355eb4e6 100644
+--- a/engines/sword2/memory.h
++++ b/engines/sword2/memory.h
+@@ -35,6 +35,9 @@ struct MemBlock {
+ 	int16 uid;
+ 	byte *ptr;
+ 	uint32 size;
++#ifdef GW_SWORD2_SLIM
++	bool gwExt;         // not ours to free: a resource where it lies in the flash
++#endif
+ };
+ 
+ class MemoryManager {
+@@ -64,6 +67,9 @@ public:
+ 	byte *decodePtr(int32 n);
+ 
+ 	byte *memAlloc(uint32 size, int16 uid);
++#ifdef GW_SWORD2_SLIM
++	byte *gwAdopt(byte *ptr, uint32 size, int16 uid);   // a block that is not in the heap
++#endif
+ 	void memFree(byte *ptr);
+ };
+ 
+diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
+index a290e756b33..7de1e6103d6 100644
+--- a/engines/sword2/resman.cpp
++++ b/engines/sword2/resman.cpp
+@@ -39,6 +39,10 @@
+ 
+ #define Debug_Printf _vm->_debugger->debugPrintf
+ 
++#ifdef GW_SWORD2_SLIM
++const byte *gwDirectResource(Common::SeekableReadStream *stream, uint32 n, byte enc);   // src/gw_system.cpp
++#endif
++
+ namespace Sword2 {
+ 
+ // Welcome to the easy resource manager - written in simple code for easy
+@@ -311,6 +315,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+ 
+ 		debug(6, "res len %d", len);
+ 
++#ifdef GW_SWORD2_SLIM
++		_resList[res].gwFlash = false;
++#endif
+ 		if (res == ENGLISH_SPEECH_FONT_ID && _vm->_isKorTrs) {
+ 			// Load Korean Font
+ 			uint32 korFontSize = 0;
+@@ -333,12 +340,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+ 
+ 			len += korFontSize;
+ 		} else {
++#ifdef GW_SWORD2_SLIM
++			// Game & Watch: animations, backdrops, sounds... (all but what the game writes into:
++			// the objects, the globals and the scripts' run lists) are used where they lie in the
++			// flash when the cluster is there
++			_resList[res].gwFlash = false;
++			const byte *fl = gwDirectResource(file->gwStream(), len, 0);
++			if (fl && (fl[0] == GAME_OBJECT || fl[0] == GLOBAL_VAR_FILE || fl[0] == RUN_LIST || fl[0] == SCREEN_MANAGER)) {
++				_resList[res].ptr = _vm->_memory->memAlloc(len, res);
++				memcpy(_resList[res].ptr, fl, len);
++			} else if (fl) {
++				_resList[res].ptr = _vm->_memory->gwAdopt(const_cast<byte *>(fl), len, res);
++				_resList[res].gwFlash = true;
++			} else {
++				_resList[res].ptr = _vm->_memory->memAlloc(len, res);
++				file->read(_resList[res].ptr, len);
++			}
++			_resList[res].size = len;
++			_resList[res].refCount = 0;
++#else
+ 			// Ok, we know the length so try and allocate the memory.
+ 			_resList[res].ptr = _vm->_memory->memAlloc(len, res);
+ 			_resList[res].size = len;
+ 			_resList[res].refCount = 0;
+ 
+ 			file->read(_resList[res].ptr, len);
++#endif
+ 		}
+ 
+ 		debug(3, "Loaded resource '%s' (%d) from '%s' on CD %d (%d)", fetchName(_resList[res].ptr), res, _resFiles[cluFileNum].fileName, getCD(), _resFiles[cluFileNum].cd);
+@@ -405,6 +432,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+ 		file->close();
+ 		delete file;
+ 
++#ifdef GW_SWORD2_SLIM
++		if (!_resList[res].gwFlash)
++#endif
+ 		_usedMem += len;
+ 		checkMemUsage();
+ 	} else if (_resList[res].refCount == 0)
+@@ -583,7 +613,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
+ }
+ 
+ void ResourceManager::checkMemUsage() {
++#ifdef GW_SWORD2_SLIM
++	// (and the closed ones in the flash still take one of the memory manager's 999 blocks each)
++	while (_usedMem > MAX_MEM_CACHE || (_vm->_memory->getNumBlocks() > 600 && _cacheEnd)) {
++#else
+ 	while (_usedMem > MAX_MEM_CACHE) {
++#endif
+ 		// we're using up more memory than we wanted to. free some old stuff.
+ 		// Newly loaded objects are added to the start of the list,
+ 		// we start freeing from the end, to free the oldest items first
+@@ -594,6 +629,9 @@ void ResourceManager::checkMemUsage() {
+ 
+ 			_vm->_memory->memFree(tmp->ptr);
+ 			tmp->ptr = nullptr;
++#ifdef GW_SWORD2_SLIM
++			if (!tmp->gwFlash)
++#endif
+ 			_usedMem -= tmp->size;
+ 		} else {
+ 			warning("%d bytes of memory used, but cache list is empty", _usedMem);
+@@ -609,6 +647,9 @@ void ResourceManager::remove(int res) {
+ 		_vm->_memory->memFree(_resList[res].ptr);
+ 		_resList[res].ptr = nullptr;
+ 		_resList[res].refCount = 0;
++#ifdef GW_SWORD2_SLIM
++		if (!_resList[res].gwFlash)
++#endif
+ 		_usedMem -= _resList[res].size;
+ 	}
+ }
+diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
+index b12fb2b74fa..554c6090d45 100644
+--- a/engines/sword2/resman.h
++++ b/engines/sword2/resman.h
+@@ -28,7 +28,13 @@ namespace Common {
+ class File;
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: closed resources kept in memory in case they are opened again -- the ones in
++// the flash cost nothing and are not counted, so this is for scripts and the like only
++#define MAX_MEM_CACHE (64 * 1024)
++#else
+ #define MAX_MEM_CACHE (8 * 1024 * 1024) // we keep up to 8 megs of resource data files in memory
++#endif
+ #define	MAX_res_files 20
+ 
+ namespace Sword2 {
+@@ -40,6 +46,9 @@ struct Resource {
+ 	uint32 size;
+ 	uint32 refCount;
+ 	Resource *next, *prev;
++#ifdef GW_SWORD2_SLIM
++	bool gwFlash;       // ptr is the resource where it lies in the flash: no memory of ours
++#endif
+ };
+ 
+ struct ResourceFile {
 diff --git a/engines/touche/graphics.cpp b/engines/touche/graphics.cpp
 index 5a6652ef826..967847a0d35 100644
 --- a/engines/touche/graphics.cpp
