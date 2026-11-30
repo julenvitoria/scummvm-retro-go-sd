@@ -17612,6 +17612,57 @@ index 399898c153b..cebf71e3da7 100644
  					if (_pocketStatus[menu][i] != MAXMENUANIMS) {
  						_vm->_screen->scaleImageFast(
  							dst, screenWide, r2.right - r2.left, r2.bottom - r2.top,
+diff --git a/engines/sword2/music.cpp b/engines/sword2/music.cpp
+index ce0ca41067c..86272e15667 100644
+--- a/engines/sword2/music.cpp
++++ b/engines/sword2/music.cpp
+@@ -110,6 +110,23 @@ static Audio::AudioStream *getAudioStream(SoundFileHandle *fh, const char *base,
+ 
+ 	uint32 entrySize = (fh->fileType == kCLUMode) ? 2 : 3;
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the one entry asked for, read from the file (the speech file's table,
++	// 12 bytes a line, took 80 KB for as long as the file was open)
++	uint32 gwEntry[3] = { 0, 0, 0 };
++	fh->file.seek(0);
++	fh->idxLen = fh->file.readUint32LE();
++	if ((uint32)id < fh->idxLen) {
++		fh->file.seek(entrySize * 4 + (uint32)id * entrySize * 4);
++		gwEntry[0] = fh->file.readUint32LE();
++		gwEntry[1] = fh->file.readUint32LE();
++		if (fh->fileType == kCLUMode) {
++			gwEntry[2] = gwEntry[1];
++			gwEntry[1]--;
++		} else
++			gwEntry[2] = fh->file.readUint32LE();
++	}
++#else
+ 	if (!fh->idxTab) {
+ 		fh->file.seek(0);
+ 		fh->idxLen = fh->file.readUint32LE();
+@@ -126,15 +143,22 @@ static Audio::AudioStream *getAudioStream(SoundFileHandle *fh, const char *base,
+ 				fh->idxTab[cnt * 3 + 2] = fh->file.readUint32LE();
+ 		}
+ 	}
++#endif
+ 
+ 	// FIXME: In the forest maze on Zombie Island, the scripts will often
+ 	// try to play song 451, which doesn't exist. We could easily substitute
+ 	// another for it here, but which one? There are roughly 250 musical
+ 	// cues to choose from.
+ 
++#ifdef GW_SWORD2_SLIM
++	uint32 pos = gwEntry[0];
++	uint32 len = gwEntry[1];
++	uint32 enc_len = gwEntry[2];
++#else
+ 	uint32 pos = fh->idxTab[id * 3 + 0];
+ 	uint32 len = fh->idxTab[id * 3 + 1];
+ 	uint32 enc_len = fh->idxTab[id * 3 + 2];
++#endif
+ 
+ 	if (numSamples)
+ 		*numSamples = len;
 diff --git a/engines/sword2/palette.cpp b/engines/sword2/palette.cpp
 index a2b282e8123..f08b430a6af 100644
 --- a/engines/sword2/palette.cpp
@@ -17897,10 +17948,10 @@ index 582aadd667a..c1e11583d8f 100644
  		if (_blockSurfaces[i]) {
  			for (int j = 0; j < _xBlocks[i] * _yBlocks[i]; j++)
 diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
-index a290e756b33..8732e23fbb2 100644
+index a290e756b33..4b4d9758d52 100644
 --- a/engines/sword2/resman.cpp
 +++ b/engines/sword2/resman.cpp
-@@ -39,6 +39,11 @@
+@@ -39,8 +39,17 @@
  
  #define Debug_Printf _vm->_debugger->debugPrintf
  
@@ -17911,8 +17962,33 @@ index a290e756b33..8732e23fbb2 100644
 +
  namespace Sword2 {
  
++#ifdef GW_SWORD2_SLIM
++Resource *GwResRef::base;
++#endif
++
  // Welcome to the easy resource manager - written in simple code for easy
-@@ -311,6 +316,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+ // maintenance
+ //
+@@ -244,12 +253,18 @@ bool ResourceManager::init() {
+ 		debug(2, "filename of cluster %d: -%s (%d)", i, _resFiles[i].fileName, _resFiles[i].cd);
+ 
+ 	_resList = (Resource *)malloc(_totalResFiles * sizeof(Resource));
++#ifdef GW_SWORD2_SLIM
++	GwResRef::base = _resList;
++#endif
+ 
+ 	for (i = 0; i < _totalResFiles; i++) {
+ 		_resList[i].ptr = nullptr;
+ 		_resList[i].size = 0;
+ 		_resList[i].refCount = 0;
+ 		_resList[i].prev = _resList[i].next = nullptr;
++#ifdef GW_SWORD2_SLIM
++		_resList[i].gwFlash = false;
++#endif
+ 	}
+ 
+ 	return true;
+@@ -311,6 +326,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  		debug(6, "res len %d", len);
  
@@ -17922,7 +17998,7 @@ index a290e756b33..8732e23fbb2 100644
  		if (res == ENGLISH_SPEECH_FONT_ID && _vm->_isKorTrs) {
  			// Load Korean Font
  			uint32 korFontSize = 0;
-@@ -333,12 +341,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -333,12 +351,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  			len += korFontSize;
  		} else {
@@ -17955,7 +18031,7 @@ index a290e756b33..8732e23fbb2 100644
  		}
  
  		debug(3, "Loaded resource '%s' (%d) from '%s' on CD %d (%d)", fetchName(_resList[res].ptr), res, _resFiles[cluFileNum].fileName, getCD(), _resFiles[cluFileNum].cd);
-@@ -405,6 +433,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -405,6 +443,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  		file->close();
  		delete file;
  
@@ -17965,7 +18041,7 @@ index a290e756b33..8732e23fbb2 100644
  		_usedMem += len;
  		checkMemUsage();
  	} else if (_resList[res].refCount == 0)
-@@ -415,6 +446,24 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -415,6 +456,24 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  	return _resList[res].ptr;
  }
  
@@ -17990,7 +18066,7 @@ index a290e756b33..8732e23fbb2 100644
  void ResourceManager::closeResource(uint32 res) {
  	assert(res < _totalResFiles);
  
-@@ -583,7 +632,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
+@@ -583,7 +642,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
  }
  
  void ResourceManager::checkMemUsage() {
@@ -18003,7 +18079,7 @@ index a290e756b33..8732e23fbb2 100644
  		// we're using up more memory than we wanted to. free some old stuff.
  		// Newly loaded objects are added to the start of the list,
  		// we start freeing from the end, to free the oldest items first
-@@ -594,6 +648,9 @@ void ResourceManager::checkMemUsage() {
+@@ -594,6 +658,9 @@ void ResourceManager::checkMemUsage() {
  
  			_vm->_memory->memFree(tmp->ptr);
  			tmp->ptr = nullptr;
@@ -18013,7 +18089,7 @@ index a290e756b33..8732e23fbb2 100644
  			_usedMem -= tmp->size;
  		} else {
  			warning("%d bytes of memory used, but cache list is empty", _usedMem);
-@@ -609,6 +666,9 @@ void ResourceManager::remove(int res) {
+@@ -609,6 +676,9 @@ void ResourceManager::remove(int res) {
  		_vm->_memory->memFree(_resList[res].ptr);
  		_resList[res].ptr = nullptr;
  		_resList[res].refCount = 0;
@@ -18024,10 +18100,10 @@ index a290e756b33..8732e23fbb2 100644
  	}
  }
 diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
-index b12fb2b74fa..699975063a0 100644
+index b12fb2b74fa..125fd245e56 100644
 --- a/engines/sword2/resman.h
 +++ b/engines/sword2/resman.h
-@@ -28,7 +28,13 @@ namespace Common {
+@@ -28,19 +28,48 @@ namespace Common {
  class File;
  }
  
@@ -18041,17 +18117,42 @@ index b12fb2b74fa..699975063a0 100644
  #define	MAX_res_files 20
  
  namespace Sword2 {
-@@ -40,6 +46,9 @@ struct Resource {
+ 
+ class Sword2Engine;
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: one of these for each of the game's 4,146 resources, in the heap for as long
++// as the game runs: the links of the cache list as indices, 16 bytes each instead of 24
++struct Resource;
++struct GwResRef {
++	uint16 i;
++	static Resource *base;
++	inline GwResRef &operator=(Resource *r);
++	inline operator Resource *() const;
++	inline Resource *operator->() const;
++};
++struct Resource {
++	byte *ptr;
++	uint32 size;
++	uint16 refCount;
++	GwResRef next, prev;
++	bool gwFlash;       // ptr is the resource where it lies in the flash: no memory of ours
++};
++inline GwResRef &GwResRef::operator=(Resource *r) { i = r ? (uint16)(r - base) : 0xffff; return *this; }
++inline GwResRef::operator Resource *() const { return i == 0xffff ? nullptr : base + i; }
++inline Resource *GwResRef::operator->() const { return base + i; }
++#else
+ struct Resource {
+ 	byte *ptr;
  	uint32 size;
  	uint32 refCount;
  	Resource *next, *prev;
-+#ifdef GW_SWORD2_SLIM
-+	bool gwFlash;       // ptr is the resource where it lies in the flash: no memory of ours
-+#endif
  };
++#endif
  
  struct ResourceFile {
-@@ -84,6 +93,11 @@ public:
+ 	char fileName[20];
+@@ -84,6 +113,11 @@ public:
  	Resource *getResList() { return _resList; }
  
  	byte *openResource(uint32 res, bool dump = false);
@@ -18119,7 +18220,7 @@ index 390fa777645..755dc2ae726 100644
  	uint32 feetY = readS.readUint32LE();
  	uint32 musicId = readS.readUint32LE();
 diff --git a/engines/sword2/screen.cpp b/engines/sword2/screen.cpp
-index 22d36f1675f..65906d47b97 100644
+index 22d36f1675f..84844efe0d6 100644
 --- a/engines/sword2/screen.cpp
 +++ b/engines/sword2/screen.cpp
 @@ -42,6 +42,10 @@
@@ -18133,7 +18234,7 @@ index 22d36f1675f..65906d47b97 100644
  namespace Sword2 {
  
  Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
-@@ -62,9 +66,19 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -62,9 +66,21 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  	if (!_dirtyGrid)
  		error("Could not initialize dirty grid");
  
@@ -18145,6 +18246,8 @@ index 22d36f1675f..65906d47b97 100644
 +	memset(_gwOpaque, 0, sizeof(_gwOpaque));
 +	_paletteMatch = nullptr;
 +	_gwMatchCopy = nullptr;
++	_gwMaskSrc = nullptr;
++	_gwMaskRows = nullptr;
 +#else
  	_buffer = (byte *)malloc(width * height);
  	if (!_buffer)
@@ -18153,18 +18256,19 @@ index 22d36f1675f..65906d47b97 100644
  
  	for (int i = 0; i < ARRAYSIZE(_blockSurfaces); i++)
  		_blockSurfaces[i] = nullptr;
-@@ -109,6 +123,10 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -109,6 +125,11 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
  
  Screen::~Screen() {
  	flushPsxScrCache();
 +#ifdef GW_SWORD2_SLIM
 +	gwAdoptWhole(nullptr, 0);
 +	free(_gwMatchCopy);
++	free(_gwMaskRows);
 +#endif
  	free(_buffer);
  	free(_dirtyGrid);
  	closeBackgroundLayer();
-@@ -204,6 +222,12 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -204,6 +225,12 @@ void Screen::updateDisplay(bool redrawScene) {
  		// than optimal, but at least we can try to be intelligent
  		// about updating the screen afterwards.
  
@@ -18177,7 +18281,7 @@ index 22d36f1675f..65906d47b97 100644
  		if (_needFullRedraw) {
  			// Update the entire screen. This is necessary when
  			// scrolling, fading, etc.
-@@ -257,7 +281,11 @@ void Screen::updateDisplay(bool redrawScene) {
+@@ -257,7 +284,11 @@ void Screen::updateDisplay(bool redrawScene) {
   */
  
  void Screen::clearScene() {
@@ -18190,7 +18294,7 @@ index 22d36f1675f..65906d47b97 100644
  }
  
 diff --git a/engines/sword2/screen.h b/engines/sword2/screen.h
-index 01480b95479..958818baafe 100644
+index 01480b95479..2bd9c91ccf5 100644
 --- a/engines/sword2/screen.h
 +++ b/engines/sword2/screen.h
 @@ -50,6 +50,14 @@
@@ -18224,7 +18328,7 @@ index 01480b95479..958818baafe 100644
  
  	uint8 _fadeStatus;
  	int32 _fadeStartTime;
-@@ -341,6 +357,17 @@ private:
+@@ -341,6 +357,22 @@ private:
  	uint16 _yScale[SCALE_MAXHEIGHT];
  
  	void blitBlockSurface(BlockSurface *s, Common::Rect *r, Common::Rect *clipRect);
@@ -18238,6 +18342,11 @@ index 01480b95479..958818baafe 100644
 +	void gwFill(int x, int y, int w, int h, byte color);
 +private:
 +	void gwDecompressRLE256Half(byte *dst, const byte *src, int w, int h);
++	// the light mask where it lies in the flash: where each even row starts in its RLE data
++	const byte *_gwMaskSrc;
++	uint32 *_gwMaskRows;
++	int _gwMaskW, _gwMaskH;
++	void gwMaskRow(byte *out, int row, int a, int b);
 +#endif
  
  	uint16 _layer;
@@ -18287,7 +18396,7 @@ index 823ffc14201..ae8a66dc24b 100644
  		// In PSX version we have nothing to skip here, as data starts
  		// right away.
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
-index d830e5f9a86..bab6c3617b9 100644
+index d830e5f9a86..d393e69c3b4 100644
 --- a/engines/sword2/sprite.cpp
 +++ b/engines/sword2/sprite.cpp
 @@ -24,6 +24,7 @@
@@ -18441,7 +18550,19 @@ index d830e5f9a86..bab6c3617b9 100644
  			scaleImageGood(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h, _buffer, rd.left, rd.top);
  		else
  			scaleImageFast(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h);
-@@ -751,6 +866,25 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -736,7 +851,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 	// Light masking makes use of palette match table, so it's unavailable
+ 	// in PSX version.
+ 
++#ifdef GW_SWORD2_SLIM
++	if ((_renderCaps & RDBLTFX_SHADOWBLEND) && (_lightMask || _gwMaskSrc) && (scale != 256 || ((s->type & RDSPR_SHADOW) && !Sword2Engine::isPsx()) )) {
++#else
+ 	if ((_renderCaps & RDBLTFX_SHADOWBLEND) && _lightMask && (scale != 256 || ((s->type & RDSPR_SHADOW) && !Sword2Engine::isPsx()) )) {
++#endif
+ 		byte *lightMap;
+ 
+ 		// Make sure that we never apply the shadow to the original
+@@ -751,6 +870,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  		}
  
  		src = sprite + rs.top * srcPitch + rs.left;
@@ -18449,9 +18570,17 @@ index d830e5f9a86..bab6c3617b9 100644
 +		// (the mask is kept at half size; only the pixels that are drawn)
 +		{
 +			int mw = (_locationWide + 1) / 2;
++			byte line[GW_W + 2];
 +			for (i = (rd.top & 1); i < rs.height(); i += 2) {
 +				byte *sp = src + i * srcPitch;
-+				const byte *lm = _lightMask + ((rd.top + i + _scrollY - MENUDEEP) >> 1) * mw;
++				const byte *lm;
++				if (_gwMaskSrc) {
++					// (from the flash: this row's stretch of the mask, at the pixels drawn)
++					int a = rd.left + (rd.left & 1) + _scrollX;
++					gwMaskRow(line, rd.top + i + _scrollY - MENUDEEP, a, a + MIN<int>(rs.width(), 2 * GW_W));
++					lm = line - (a >> 1);
++				} else
++					lm = _lightMask + ((rd.top + i + _scrollY - MENUDEEP) >> 1) * mw;
 +				for (j = (rd.left & 1); j < rs.width(); j += 2) {
 +					byte m = lm[(rd.left + j + _scrollX) >> 1];
 +					if (sp[j] && m) {
@@ -18467,7 +18596,7 @@ index d830e5f9a86..bab6c3617b9 100644
  		lightMap = _lightMask + (rd.top + _scrollY - MENUDEEP) * _locationWide + rd.left + _scrollX;
  
  		for (i = 0; i < rs.height(); i++) {
-@@ -765,6 +899,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -765,6 +911,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  			src += srcPitch;
  			lightMap += _locationWide;
  		}
@@ -18475,7 +18604,7 @@ index d830e5f9a86..bab6c3617b9 100644
  	}
  
  	// -----------------------------------------------------------------
-@@ -774,6 +909,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -774,6 +921,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	src = sprite + rs.top * srcPitch + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
@@ -18510,7 +18639,7 @@ index d830e5f9a86..bab6c3617b9 100644
  	if (s->type & RDSPR_BLEND) {
  		// The original code had two different blending cases. One for
  		// s->blend & 0x01 and one for s->blend & 0x02. However, the
-@@ -843,6 +1006,32 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -843,6 +1018,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	return RD_OK;
  }
  
@@ -18540,15 +18669,87 @@ index d830e5f9a86..bab6c3617b9 100644
 +}
 +#endif
 +
++#ifdef GW_SWORD2_SLIM
++// the mask's pixels a, a+2, a+4... (below b) of a row, into out[0], out[1]...
++void Screen::gwMaskRow(byte *out, int row, int a, int b) {
++	int count = (b - a + 1) / 2;
++	if (count <= 0)
++		return;
++	memset(out, 0, count);
++	if (row < 0 || row >= _gwMaskH)
++		return;
++	uint32 st = _gwMaskRows[row >> 1];
++	const byte *p = _gwMaskSrc + (st & 0x7fffff);
++	int phase = (st >> 23) & 1, k = st >> 24, x = 0;
++	const int w = _gwMaskW;
++	if (b > w)
++		b = w;
++	while (x < b) {
++		int n = *p;
++		if (k >= n) {
++			p += !n ? 1 : phase ? 1 + n : 2;
++			phase ^= 1;
++			k = 0;
++			continue;
++		}
++		int t = MIN(n - k, w - x);
++		int lo = MAX(x, a), hi = MIN(x + t, b);
++		lo += (lo - a) & 1;
++		if (phase) {
++			const byte *q = p + 1 + k - x;
++			for (int xx = lo; xx < hi; xx += 2)
++				out[(xx - a) >> 1] = q[xx];
++		} else if (p[1]) {
++			for (int xx = lo; xx < hi; xx += 2)
++				out[(xx - a) >> 1] = p[1];
++		}
++		x += t;
++		k += t;
++	}
++}
++#endif
++
  /**
   * Opens the light masking sprite for a room.
   */
-@@ -856,6 +1045,16 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -856,6 +1097,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
  	if (_lightMask)
  		return RDERR_NOTCLOSED;
  
 +#ifdef GW_SWORD2_SLIM
-+	// Game & Watch: at half size, like the view (a quarter of the room's area: 487 KB -> 122)
++	// Game & Watch: used where it lies in the flash -- a table of where each even row starts
++	// in its RLE data (800 bytes) instead of the decoded mask (122 KB at half size, 198 in the
++	// widest rooms)
++	if (s->data && _vm->_memory->gwIsExt(s->data)) {
++		const int w = s->w, h = s->h;
++		free(_gwMaskRows);
++		_gwMaskRows = (uint32 *)calloc((h + 1) / 2, sizeof(uint32));
++		if (!_gwMaskRows)
++			return RDERR_OUTOFMEMORY;
++		const byte *p = s->data;
++		int x = 0, y = 0, phase = 0;
++		while (y < h) {
++			int n = *p;
++			for (int k = 0; k < n && y < h;) {
++				if (x == 0 && !(y & 1))
++					_gwMaskRows[y >> 1] = (uint32)(p - s->data) | (phase << 23) | (k << 24);
++				int t = MIN(n - k, w - x);
++				x += t;
++				k += t;
++				if (x == w) {
++					x = 0;
++					y++;
++				}
++			}
++			p += !n ? 1 : phase ? 1 + n : 2;
++			phase ^= 1;
++		}
++		_gwMaskSrc = s->data;
++		_gwMaskW = w;
++		_gwMaskH = h;
++		return RD_OK;
++	}
++	// (not there: a copy at half size, like the view)
 +	_lightMask = (byte *)calloc((s->w + 1) / 2, (s->h + 1) / 2);
 +	if (!_lightMask)
 +		return RDERR_OUTOFMEMORY;
@@ -18560,6 +18761,21 @@ index d830e5f9a86..bab6c3617b9 100644
  	_lightMask = (byte *)malloc(s->w * s->h);
  	if (!_lightMask)
  		return RDERR_OUTOFMEMORY;
+@@ -874,6 +1157,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+  */
+ 
+ int32 Screen::closeLightMask() {
++#ifdef GW_SWORD2_SLIM
++	if (_gwMaskSrc) {
++		_gwMaskSrc = nullptr;
++		free(_gwMaskRows);
++		_gwMaskRows = nullptr;
++		return RD_OK;
++	}
++#endif
+ 	if (!_lightMask)
+ 		return RDERR_NOTOPEN;
+ 
 diff --git a/engines/sword2/sword2.cpp b/engines/sword2/sword2.cpp
 index 39d8a2d7c20..11199f95cb6 100644
 --- a/engines/sword2/sword2.cpp
