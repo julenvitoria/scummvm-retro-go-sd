@@ -29,6 +29,7 @@
 #define PACK_MAGIC   0x4b505747u            /* "GWPK" */
 #define PACK_VERSION 1u                 /* Beneath a Steel Sky's pack */
 #define PACK_VERSION_SCUMM7 2u          /* 2: blocks after a run of junk in an LFLF are packed too */
+#define PACK_VERSION_SWORD2 3u
 #define COPY_CHUNK   (16u << 10)
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -85,8 +86,47 @@ static int sky_dnr_path(const char *dsk, char *out, size_t cap)
 	return 1;
 }
 
+/* Broken Sword II: a cluster (paris.clu, 28 MB; pyramid2.clu, 40 MB) is its resources one
+   after another and, at the offset its first four bytes give, a table of where each one is
+   and how long (8 bytes each). The game's zones are whole clusters, which went into the flash
+   in one piece each: Paris found no 28 MB free in a row in a flash that already held the
+   common part. Its pack is every resource but the sound effects over 16 KB (3.5 MB of
+   pyramid2, played from the card as they are needed), and goes in in pieces as the others do.
+   The music and speech files are .clu too, of another kind: never packed. */
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static int clu_name(const char *path)
+{
+	size_t n = strlen(path);
+	const char *b = path + n;
+	while (b > path && b[-1] != '/' && b[-1] != '\\') b--;
+	return n > 4 && !strcasecmp(path + n - 4, ".clu") && strncasecmp(b, "music", 5) && strncasecmp(b, "speech", 6);
+}
+static int clu_table(void *f, uint32_t size, uint32_t *off, uint32_t *count)
+{
+	uint8_t b[8];
+	if (!read_at(f, 0, b, 4)) return 0;
+	*off = le32(b);
+	if (*off < 4 || *off >= size || (size - *off) % 8) return 0;
+	*count = (size - *off) / 8;
+	if (!read_at(f, *off, b, 8)) return 0;
+	return le32(b) < size && le32(b + 4) <= size;
+}
+static int by_src(const void *a, const void *b)
+{
+	uint32_t x = ((const pack_entry_t *)a)->src, y = ((const pack_entry_t *)b)->src;
+	return x < y ? -1 : x > y;
+}
+
 int svm_pack_candidate(const char *path, uint32_t size)
 {
+	if (clu_name(path)) {
+		uint32_t off, count;
+		void *c = plat_fopen(path, "rb");
+		if (!c) return 0;
+		int ok = clu_table(c, size, &off, &count);
+		plat_fclose(c);
+		return ok ? PACK_SWORD2 : 0;
+	}
 	char dnr[320];
 	if (sky_dnr_path(path, dnr, sizeof dnr)) {      /* Beneath a Steel Sky's data file */
 		void *d = plat_fopen(dnr, "rb");
@@ -105,7 +145,7 @@ int svm_pack_candidate(const char *path, uint32_t size)
 int svm_pack_valid(const pack_head_t *h, uint32_t pack_size, const char *src, uint32_t src_size)
 {
 	char dnr[320];
-	uint32_t version = sky_dnr_path(src, dnr, sizeof dnr) ? PACK_VERSION : PACK_VERSION_SCUMM7;
+	uint32_t version = sky_dnr_path(src, dnr, sizeof dnr) ? PACK_VERSION : clu_name(src) ? PACK_VERSION_SWORD2 : PACK_VERSION_SCUMM7;
 	if (pack_size < sizeof *h || h->magic != PACK_MAGIC || h->version != version ||
 	    h->src_size != src_size || h->total != pack_size || !h->count ||
 	    h->data_off != sizeof *h + h->count * sizeof(pack_entry_t))
@@ -135,9 +175,31 @@ int svm_pack_build(const char *src, uint32_t src_size, const char *dst, void (*p
 	in = plat_fopen(src, "rb");
 	if (!in || !fingerprint(in, src_size, &h.src_sum)) goto done;
 
-	/* the blocks: every child of every LFLF (one room's resources) but its sounds */
 	uint8_t hd[8];
 	uint32_t o = 8;
+	const int clu = clu_name(src);
+	if (clu) {
+		/* Broken Sword II: the cluster's resources (above), in the order they lie in it */
+		uint32_t off, n;
+		if (!clu_table(in, src_size, &off, &n)) goto done;
+		e = (pack_entry_t *)malloc(n * sizeof *e);
+		if (!e) goto done;
+		for (uint32_t i = 0; i < n; i++) {
+			if (!read_at(in, off + i * 8, hd, 8)) goto done;
+			uint32_t pos = le32(hd), len = le32(hd + 4);
+			if (!len || pos >= off || len > off - pos) continue;
+			uint8_t type;
+			if (!read_at(in, pos, &type, 1)) goto done;
+			if (type == 11 && len > SVM_SWORD2_WAV_IN_PACK) continue;       /* (WAV_FILE) */
+			e[count].src = pos;
+			e[count].size = len;
+			count++;
+			if (progress && !(i & 63)) progress(0);
+		}
+		qsort(e, count, sizeof *e, by_src);
+		o = src_size;
+	}
+	/* the blocks: every child of every LFLF (one room's resources) but its sounds */
 	while (o + 8 <= src_size) {
 		if (!read_at(in, o, hd, 8)) goto done;
 		uint32_t sz = be32(hd + 4);
@@ -173,7 +235,8 @@ int svm_pack_build(const char *src, uint32_t src_size, const char *dst, void (*p
 	if (!count) goto done;
 
 	h.magic = PACK_MAGIC;
-	h.version = PACK_VERSION_SCUMM7;
+	h.version = clu ? PACK_VERSION_SWORD2 : PACK_VERSION_SCUMM7;
+	h.reserved = clu ? PACK_SWORD2 : 0;
 	h.src_size = src_size;
 	h.count = count;
 	h.data_off = sizeof h + count * sizeof *e;

@@ -773,7 +773,7 @@ bool store_data_append(flash_stream_t *st, const uint8_t *buf, uint32_t len);
 const uint8_t *store_data_finish(flash_stream_t *st);
 void store_data_abort(flash_stream_t *st);
 
-#define MAX_PACKS 2
+#define MAX_PACKS 6                      /* (Broken Sword II: the players' cluster and its zones) */
 static struct {
 	char name[28];
 	const pack_head_t *head;
@@ -1189,7 +1189,7 @@ static void provide_dat(const char *marker, const char *dat)
 }
 
 static bool g_drascula;
-static bool g_bs;                        /* (a Broken Sword: below) */
+static bool g_bs, g_bs2;                 /* (a Broken Sword, the second: below) */
 static void cache_rel(const char *name, uint32_t size)
 {
 	size_t n = strlen(name);
@@ -1207,9 +1207,14 @@ static void cache_rel(const char *name, uint32_t size)
 	g_files++;
 	if (g_sci) return;                       /* (cache_game) */
 	/* bigger than this stays on the SD card (a talkie's speech file is ~200 MB, the flash 64) */
-	/* (Broken Sword II's clusters are up to 40 MB, and the game cannot do without the one of
-	   the part being played: cache_sword1 has already weighed them against the flash) */
-	if (size > (g_bs ? (44u << 20) : MAX_CACHED_FILE)) {
+	/* Broken Sword II's clusters (up to 40 MB, and the game cannot do without the one of the
+	   part being played) go in as packs, in pieces: Paris, 28 MB in one, found no room in a row
+	   in a flash that already held the common part (pack.c) */
+	if (g_bs2 && size > SVM_SWORD2_PACKED && n > 4 && !strcasecmp(name + n - 4, ".clu")) {
+		cache_pack(name, size);
+		return;
+	}
+	if (size > MAX_CACHED_FILE) {
 		logf_("ScummVM: %s (%lu KB) is read from the SD card\n", name, (unsigned long)(size / 1024));
 		cache_pack(name, size);
 		return;
@@ -1296,6 +1301,7 @@ static const char *g_bs_zones_file = SAVE_DIR "/sword1_zones.txt", *g_bs_zone_sa
 #define BS_ZONES_FILE g_bs_zones_file
 #define BS_ZONE_SAVE g_bs_zone_save
 static char g_bs_dir[12];                 /* the clusters' folder under the game's ("clusters/" or "") */
+static char g_bs_noroom[12];              /* the zone that found no room in the flash at this start */
 static bool g_bs;
 
 static bool bs_detect(void)
@@ -1313,6 +1319,7 @@ static bool bs_detect(void)
 		if (!plat_stat(p).exists) return false;
 		g_bs_dir[0] = 0;
 	}
+	g_bs2 = true;
 	bs_fixed = bs2_fixed; bs_nfixed = sizeof bs2_fixed / sizeof bs2_fixed[0];
 	bs_zones = bs2_zones; bs_nzones = sizeof bs2_zones / sizeof bs2_zones[0];
 	g_bs_zones_file = SAVE_DIR "/sword2_zones.txt";
@@ -1382,10 +1389,11 @@ static void cache_sword1(void)
 		snprintf(path, sizeof path, "%s/%s", g_game, rel);
 		plat_stat_t st = plat_stat(path);
 		if (st.exists) {
-			int had = g_mapped;
+			int had = g_mapped + g_packs;
 			cache_rel(rel, st.size);
-			if (g_mapped != had) used += st.size;
-			logf_("ScummVM: Broken Sword: %s first: %s\n", order[0], g_mapped != had ? "in the flash" : "NO ROOM");
+			if (g_mapped + g_packs != had) used += st.size;
+			logf_("ScummVM: Broken Sword: %s first: %s\n", order[0], g_mapped + g_packs != had ? "in the flash" : "NO ROOM");
+			if (g_mapped + g_packs == had) snprintf(g_bs_noroom, sizeof g_bs_noroom, "%s", order[0]);
 		}
 	}
 	for (unsigned i = 0; i < bs_nfixed; i++) {
@@ -1401,9 +1409,9 @@ static void cache_sword1(void)
 		snprintf(path, sizeof path, "%s/%s", g_game, rel);
 		plat_stat_t st = plat_stat(path);
 		if (!st.exists || used + st.size > budget) continue;
-		int had = g_mapped;
+		int had = g_mapped + g_packs;
 		cache_rel(rel, st.size);
-		if (g_mapped != had) used += st.size;
+		if (g_mapped + g_packs != had) used += st.size;
 		else logf_("ScummVM: Broken Sword: no room in the flash for %s\n", order[i]);  /* a smaller one may fit */
 	}
 	logf_("ScummVM: Broken Sword: %lu KB of clusters for the flash (of %lu; the flash: %lu MB)\n",
@@ -1430,9 +1438,36 @@ static const gw_i18n_entry_t i18n_bs_zone4[] = {
 	{ "fr", "quel que soit votre choix au lancement." }, { "de", "egal, was du beim Start waehlst." },
 	{ "it", "qualunque cosa tu scelga all'avvio." }, { "pt", "escolhas o que escolheres ao entrar." }, GW_I18N_END };
 
+/* the zone asked for is the one that found no room in the flash at this very start: asking
+   for it again would only show the notice above for ever (it did: Paris, 28 MB in one piece) */
+static const gw_i18n_entry_t i18n_bs_full1[] = {
+	{ "en", "Broken Sword: no room in the flash" }, { "es", "Broken Sword: no hay sitio en la flash" },
+	{ "fr", "Broken Sword : plus de place en flash" }, { "de", "Baphomets Fluch: kein Platz im Flash" },
+	{ "it", "Broken Sword: non c'e posto nella flash" }, { "pt", "Broken Sword: nao ha espaco na flash" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_bs_full2[] = {
+	{ "en", "for this part of the game." }, { "es", "para esta zona del juego." },
+	{ "fr", "pour cette partie du jeu." }, { "de", "fuer diesen Spielabschnitt." },
+	{ "it", "per questa parte del gioco." }, { "pt", "para esta parte do jogo." }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_bs_full3[] = {
+	{ "en", "Your game is saved. See scummvm.log" }, { "es", "La partida esta guardada. Mira" },
+	{ "fr", "La partie est sauvee. Voir scummvm.log" }, { "de", "Spielstand gesichert. Siehe scummvm.log" },
+	{ "it", "La partita e salvata. Vedi scummvm.log" }, { "pt", "O jogo esta guardado. Ve scummvm.log" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_bs_full4[] = {
+	{ "en", "(64 MB flash needed)." }, { "es", "scummvm.log (hace falta flash de 64 MB)." },
+	{ "fr", "(flash de 64 Mo requise)." }, { "de", "(64-MB-Flash noetig)." },
+	{ "it", "(serve una flash da 64 MB)." }, { "pt", "(e precisa flash de 64 MB)." }, GW_I18N_END };
+
 static void message4(const char *a, const char *b, const char *c, const char *d);
 void gw_sword1_zone(const char *cluster)
 {
+	if (g_bs_noroom[0] && !strcasecmp(g_bs_noroom, cluster)) {
+		logf_("ScummVM: Broken Sword: %s is asked for again and found no room in the flash at this start\n", cluster);
+		audio_stop();
+		log_save();
+		message4(gw_i18n(i18n_bs_full1), gw_i18n(i18n_bs_full2), gw_i18n(i18n_bs_full3), gw_i18n(i18n_bs_full4));
+		odroid_system_switch_app(0);
+		for (;;) {}
+	}
 	char buf[160];
 	snprintf(buf, sizeof buf, "%s\n", cluster);    /* first, then the others as they were */
 	void *f = plat_fopen(BS_ZONES_FILE, "rb");

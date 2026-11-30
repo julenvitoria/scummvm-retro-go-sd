@@ -18052,10 +18052,18 @@ index 582aadd667a..c1e11583d8f 100644
  		if (_blockSurfaces[i]) {
  			for (int j = 0; j < _xBlocks[i] * _yBlocks[i]; j++)
 diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
-index a290e756b33..4b4d9758d52 100644
+index a290e756b33..1a461fa7b35 100644
 --- a/engines/sword2/resman.cpp
 +++ b/engines/sword2/resman.cpp
-@@ -39,8 +39,17 @@
+@@ -23,6 +23,7 @@
+ 
+ 
+ #include "common/file.h"
++#include "common/substream.h"
+ #include "common/system.h"
+ #include "common/textconsole.h"
+ 
+@@ -39,8 +40,17 @@
  
  #define Debug_Printf _vm->_debugger->debugPrintf
  
@@ -18073,7 +18081,7 @@ index a290e756b33..4b4d9758d52 100644
  // Welcome to the easy resource manager - written in simple code for easy
  // maintenance
  //
-@@ -244,12 +253,18 @@ bool ResourceManager::init() {
+@@ -244,12 +254,19 @@ bool ResourceManager::init() {
  		debug(2, "filename of cluster %d: -%s (%d)", i, _resFiles[i].fileName, _resFiles[i].cd);
  
  	_resList = (Resource *)malloc(_totalResFiles * sizeof(Resource));
@@ -18088,21 +18096,23 @@ index a290e756b33..4b4d9758d52 100644
  		_resList[i].prev = _resList[i].next = nullptr;
 +#ifdef GW_SWORD2_SLIM
 +		_resList[i].gwFlash = false;
++		_resList[i].gwStub = false;
 +#endif
  	}
  
  	return true;
-@@ -311,6 +326,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -311,6 +328,10 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  		debug(6, "res len %d", len);
  
 +#ifdef GW_SWORD2_SLIM
 +		_resList[res].gwFlash = false;
++		_resList[res].gwStub = false;
 +#endif
  		if (res == ENGLISH_SPEECH_FONT_ID && _vm->_isKorTrs) {
  			// Load Korean Font
  			uint32 korFontSize = 0;
-@@ -333,12 +351,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -333,12 +354,40 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  			len += korFontSize;
  		} else {
@@ -18119,8 +18129,16 @@ index a290e756b33..4b4d9758d52 100644
 +				_resList[res].ptr = _vm->_memory->gwAdopt(const_cast<byte *>(fl), len, res);
 +				_resList[res].gwFlash = true;
 +			} else {
-+				_resList[res].ptr = _vm->_memory->memAlloc(len, res);
-+				file->read(_resList[res].ptr, len);
++				// (a sound effect: its header only, the rest is played from the card)
++				byte type = file->readByte();
++				file->seek(-1, SEEK_CUR);
++				uint32 want = len;
++				if (type == WAV_FILE && len > (uint32)ResHeader::size() + 4096) {
++					want = ResHeader::size();
++					_resList[res].gwStub = true;
++				}
++				_resList[res].ptr = _vm->_memory->memAlloc(want, res);
++				file->read(_resList[res].ptr, want);
 +			}
 +			_resList[res].size = len;
 +			_resList[res].refCount = 0;
@@ -18135,21 +18153,44 @@ index a290e756b33..4b4d9758d52 100644
  		}
  
  		debug(3, "Loaded resource '%s' (%d) from '%s' on CD %d (%d)", fetchName(_resList[res].ptr), res, _resFiles[cluFileNum].fileName, getCD(), _resFiles[cluFileNum].cd);
-@@ -405,6 +443,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -405,6 +454,13 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  		file->close();
  		delete file;
  
 +#ifdef GW_SWORD2_SLIM
 +		if (!_resList[res].gwFlash)
 +#endif
++#ifdef GW_SWORD2_SLIM
++		_usedMem += _resList[res].gwStub ? (uint32)ResHeader::size() : len;
++	if (0)
++#endif
  		_usedMem += len;
  		checkMemUsage();
  	} else if (_resList[res].refCount == 0)
-@@ -415,6 +456,24 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -415,6 +471,43 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  	return _resList[res].ptr;
  }
  
 +#ifdef GW_SWORD2_SLIM
++Common::SeekableReadStream *ResourceManager::gwSoundStream(uint32 res) {
++	uint16 cluFileNum = _resConvTable[res * 2];
++	uint16 actual_res = _resConvTable[res * 2 + 1];
++	Common::File *file = new Common::File();
++	if (cluFileNum == 0xffff || !file->open(_resFiles[cluFileNum].fileName)) {
++		delete file;
++		return nullptr;
++	}
++	if (_resFiles[cluFileNum].entryTab == nullptr)
++		readCluIndex(cluFileNum, file);
++	uint32 pos = _resFiles[cluFileNum].entryTab[actual_res * 2 + 0];
++	uint32 len = _resFiles[cluFileNum].entryTab[actual_res * 2 + 1];
++	if (len <= (uint32)ResHeader::size()) {
++		delete file;
++		return nullptr;
++	}
++	return new Common::SafeSeekableSubReadStream(file, pos + ResHeader::size(), pos + len, DisposeAfterUse::YES);
++}
++
 +bool ResourceManager::gwClusterInFlash(uint32 res, char *name, int nameSize) {
 +	uint16 cluFileNum = _resConvTable[res * 2];
 +	if (cluFileNum == 0xffff)
@@ -18170,7 +18211,7 @@ index a290e756b33..4b4d9758d52 100644
  void ResourceManager::closeResource(uint32 res) {
  	assert(res < _totalResFiles);
  
-@@ -583,7 +642,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
+@@ -583,7 +676,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
  }
  
  void ResourceManager::checkMemUsage() {
@@ -18183,31 +18224,37 @@ index a290e756b33..4b4d9758d52 100644
  		// we're using up more memory than we wanted to. free some old stuff.
  		// Newly loaded objects are added to the start of the list,
  		// we start freeing from the end, to free the oldest items first
-@@ -594,6 +658,9 @@ void ResourceManager::checkMemUsage() {
+@@ -594,6 +692,12 @@ void ResourceManager::checkMemUsage() {
  
  			_vm->_memory->memFree(tmp->ptr);
  			tmp->ptr = nullptr;
 +#ifdef GW_SWORD2_SLIM
 +			if (!tmp->gwFlash)
++				_usedMem -= tmp->gwStub ? (uint32)ResHeader::size() : tmp->size;
++			tmp->gwStub = false;
++			if (0)
 +#endif
  			_usedMem -= tmp->size;
  		} else {
  			warning("%d bytes of memory used, but cache list is empty", _usedMem);
-@@ -609,6 +676,9 @@ void ResourceManager::remove(int res) {
+@@ -609,6 +713,12 @@ void ResourceManager::remove(int res) {
  		_vm->_memory->memFree(_resList[res].ptr);
  		_resList[res].ptr = nullptr;
  		_resList[res].refCount = 0;
 +#ifdef GW_SWORD2_SLIM
 +		if (!_resList[res].gwFlash)
++			_usedMem -= _resList[res].gwStub ? (uint32)ResHeader::size() : _resList[res].size;
++		_resList[res].gwStub = false;
++		if (0)
 +#endif
  		_usedMem -= _resList[res].size;
  	}
  }
 diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
-index b12fb2b74fa..0d45af5dc42 100644
+index b12fb2b74fa..4f2e859875c 100644
 --- a/engines/sword2/resman.h
 +++ b/engines/sword2/resman.h
-@@ -28,19 +28,51 @@ namespace Common {
+@@ -28,19 +28,52 @@ namespace Common {
  class File;
  }
  
@@ -18244,6 +18291,7 @@ index b12fb2b74fa..0d45af5dc42 100644
 +	uint16 refCount;
 +	GwResRef next, prev;
 +	bool gwFlash;       // ptr is the resource where it lies in the flash: no memory of ours
++	bool gwStub;        // ptr is the resource's header only: a sound effect played from the card
 +};
 +inline GwResRef &GwResRef::operator=(Resource *r) { i = r ? (uint16)(r - base) : 0xffff; return *this; }
 +inline GwResRef::operator Resource *() const { return i == 0xffff ? nullptr : base + i; }
@@ -18259,7 +18307,7 @@ index b12fb2b74fa..0d45af5dc42 100644
  
  struct ResourceFile {
  	char fileName[20];
-@@ -84,6 +116,11 @@ public:
+@@ -84,6 +117,16 @@ public:
  	Resource *getResList() { return _resList; }
  
  	byte *openResource(uint32 res, bool dump = false);
@@ -18267,6 +18315,11 @@ index b12fb2b74fa..0d45af5dc42 100644
 +	bool gwInFlash(uint32 res) { return _resList[res].ptr && _resList[res].gwFlash; }
 +	// is the cluster of this resource in the flash? name: the cluster's, without ".clu"
 +	bool gwClusterInFlash(uint32 res, char *name, int nameSize);
++	// a sound effect that is not in the flash (the bigger ones are left out of a cluster's
++	// pack: src/pack.c) is not loaded: openResource() gives its header alone, and this, a
++	// stream of what follows the header in the cluster on the card (the caller's to delete)
++	bool gwIsStub(uint32 res) { return _resList[res].ptr && _resList[res].gwStub; }
++	Common::SeekableReadStream *gwSoundStream(uint32 res);
 +#endif
  	void closeResource(uint32 res);
  
@@ -18484,16 +18537,27 @@ index 4732388d491..f1401b3f8ae 100644
  	_scrollYTarget = sy;
  }
 diff --git a/engines/sword2/sound.cpp b/engines/sword2/sound.cpp
-index 823ffc14201..ae8a66dc24b 100644
+index 823ffc14201..7ca0bc23692 100644
 --- a/engines/sword2/sound.cpp
 +++ b/engines/sword2/sound.cpp
-@@ -219,12 +219,20 @@ void Sound::playMovieSound(int32 res, int type) {
+@@ -219,12 +219,31 @@ void Sound::playMovieSound(int32 res, int type) {
  
  	// We want to close the resource right away, so to be safe we make a
  	// private copy of the sound;
 +#ifdef GW_SWORD2_SLIM
 +	// Game & Watch: played where it lies in the flash (half a megabyte the heap has not)
 +	bool inFlash = _vm->_resman->gwInFlash(res);
++	if (_vm->_resman->gwIsStub(res)) {
++		// (not in the flash: from the card, ResourceManager::gwSoundStream)
++		Common::SeekableReadStream *fromCard = _vm->_resman->gwSoundStream(res);
++		_vm->_resman->closeResource(res);
++		if (fromCard) {
++			Audio::RewindableAudioStream *in = Audio::makeWAVStream(fromCard, DisposeAfterUse::YES);
++			if (in)
++				_vm->_mixer->playStream(Audio::Mixer::kMusicSoundType, handle, in);
++		}
++		return;
++	}
 +	byte *soundData = inFlash ? data : (byte *)malloc(len);
 +#else
 +	const bool inFlash = false;
@@ -18510,6 +18574,54 @@ index 823ffc14201..ae8a66dc24b 100644
  
  		// In PSX version we have nothing to skip here, as data starts
  		// right away.
+@@ -348,6 +367,18 @@ void Sound::queueFx(int32 res, int32 type, int32 delay, int32 volume, int32 pan)
+ }
+ 
+ int32 Sound::playFx(FxQueueEntry *fx) {
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: a sound effect that is not in the flash is played from the card
++	// (ResourceManager::gwSoundStream) -- in the heap it took up to 700 KB
++	_gwFxStream = nullptr;
++	if (_vm->_resman->gwIsStub(fx->resource)) {
++		if (_fxMuted || _vm->_mixer->isSoundHandleActive(fx->handle))
++			return RD_OK;
++		_gwFxStream = _vm->_resman->gwSoundStream(fx->resource);
++		if (!_gwFxStream)
++			return RD_OK;
++	}
++#endif
+ 	return playFx(&fx->handle, fx->data, fx->len, fx->volume, fx->pan, (fx->type == FX_LOOP), Audio::Mixer::kSFXSoundType);
+ }
+ 
+@@ -358,7 +389,14 @@ int32 Sound::playFx(Audio::SoundHandle *handle, byte *data, uint32 len, uint8 vo
+ 	if (_vm->_mixer->isSoundHandleActive(*handle))
+ 		return RDERR_FXALREADYOPEN;
+ 
++#ifdef GW_SWORD2_SLIM
++	Common::SeekableReadStream *stream = _gwFxStream;
++	_gwFxStream = nullptr;
++	if (!stream)
++		stream = new Common::MemoryReadStream(data, len);
++#else
+ 	Common::MemoryReadStream *stream = new Common::MemoryReadStream(data, len);
++#endif
+ 	Audio::RewindableAudioStream *input = 0;
+ 
+ 	if (Sword2Engine::isPsx())
+diff --git a/engines/sword2/sound.h b/engines/sword2/sound.h
+index 0b35dc227ad..a19d409f276 100644
+--- a/engines/sword2/sound.h
++++ b/engines/sword2/sound.h
+@@ -263,6 +263,9 @@ public:
+ 
+ 	void queueFx(int32 res, int32 type, int32 delay, int32 volume, int32 pan);
+ 	int32 playFx(FxQueueEntry *fx);
++#ifdef GW_SWORD2_SLIM
++	Common::SeekableReadStream *_gwFxStream;
++#endif
+ 	int32 playFx(Audio::SoundHandle *handle, byte *data, uint32 len, uint8 vol, int8 pan, bool loop, Audio::Mixer::SoundType soundType);
+ 	int32 stopFx(int32 i);
+ 	int32 setFxIdVolumePan(int32 id, int vol, int pan = 255);
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
 index d830e5f9a86..8794c575fde 100644
 --- a/engines/sword2/sprite.cpp

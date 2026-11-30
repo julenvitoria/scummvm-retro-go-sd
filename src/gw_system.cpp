@@ -239,6 +239,9 @@ bool gwStreamMapped(Common::SeekableReadStream *stream)
 {
 	for (GWMappedStream *m = GWMappedStream::_open; m; m = m->_next)
 		if (m == stream) return true;
+	/* (Broken Sword II: a cluster whose pack is there) */
+	for (GWPackedStream *m = GWPackedStream::_open; m; m = m->_next)
+		if (m == stream) return true;
 	return false;
 }
 

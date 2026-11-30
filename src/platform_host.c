@@ -353,6 +353,36 @@ bool plat_list_dir(const char *path, void (*cb)(const char *, bool, uint32_t, vo
 	return true;
 }
 
+/* GW_BS_ONLY=paris1,maps,...: Broken Sword's .clu files not listed are "not in the flash",
+   as on a console whose flash holds those zones only (platform_core.c, cache_sword1) */
+static int bs_not_listed(const char *path)
+{
+	if (!getenv("GW_BS_ONLY") || strlen(path) <= 4 || strcasecmp(path + strlen(path) - 4, ".clu")) return 0;
+	const char *b = strrchr(path, '/');
+	char name[32];
+	snprintf(name, sizeof name, "%s", b ? b + 1 : path);
+	name[strlen(name) - 4] = 0;
+	char list[256];
+	snprintf(list, sizeof list, ",%s,", getenv("GW_BS_ONLY"));
+	char key[40];
+	snprintf(key, sizeof key, ",%s,", name);
+	for (char *c = key; *c; c++) *c = tolower((unsigned char)*c);
+	return !strstr(list, key);
+}
+/* a cluster of Broken Sword II (resource.tab next to it) of more than a pack's piece */
+static int bs2_clu(const char *path, uint32_t size)
+{
+	size_t n = strlen(path);
+	if (size <= SVM_SWORD2_PACKED || n <= 4 || n > 480 || strcasecmp(path + n - 4, ".clu")) return 0;
+	char tab[512];
+	snprintf(tab, sizeof tab, "%s", path);
+	char *b = strrchr(tab, '/');
+	snprintf(b ? b + 1 : tab, 16, "resource.tab");
+	char own[512];
+	snprintf(own, sizeof own, "%s", ci(tab));
+	return access(own, F_OK) == 0;
+}
+
 const uint8_t *plat_map_file(const char *path, uint32_t *size, uint8_t *key)
 {
 	static struct { char path[512]; uint8_t *data; uint32_t size; uint8_t key; } map[64];
@@ -362,23 +392,10 @@ const uint8_t *plat_map_file(const char *path, uint32_t *size, uint8_t *key)
 	/* as on the console: bigger than its flash cache takes stays on the "card" (FT.LA1: its
 	   resource pack is mapped instead, plat_map_pack) */
 	plat_stat_t st0 = plat_stat(path);
-	/* (Broken Sword II's clusters, up to 40 MB, go in whole: platform_core.c, cache_rel) */
-	int clu = strlen(path) > 4 && !strcasecmp(path + strlen(path) - 4, ".clu");
-	if (!getenv("GW_MAP_ALL") && st0.size > (clu ? (44u << 20) : (24u << 20))) return NULL;
-	/* GW_BS_ONLY=paris1,maps,...: Broken Sword's .clu files not listed are "not in the flash",
-	   as on a console whose flash holds those zones only (platform_core.c, cache_sword1) */
-	if (getenv("GW_BS_ONLY") && strlen(path) > 4 && !strcasecmp(path + strlen(path) - 4, ".clu")) {
-		const char *b = strrchr(path, '/');
-		char name[32];
-		snprintf(name, sizeof name, "%s", b ? b + 1 : path);
-		name[strlen(name) - 4] = 0;
-		char list[256];
-		snprintf(list, sizeof list, ",%s,", getenv("GW_BS_ONLY"));
-		char key[40];
-		snprintf(key, sizeof key, ",%s,", name);
-		for (char *c = key; *c; c++) *c = tolower((unsigned char)*c);
-		if (!strstr(list, key)) return NULL;
-	}
+	if (!getenv("GW_MAP_ALL") && st0.size > (24u << 20)) return NULL;
+	/* (Broken Sword II's bigger clusters go in as packs, in pieces: plat_map_pack) */
+	if (!getenv("GW_MAP_ALL") && bs2_clu(path, st0.size)) return NULL;
+	if (bs_not_listed(path)) return NULL;
 	/* GW_NOMAP=ks_v.san,intro4: files with one of these in their path stay on the "card" too
 	   (the console's flash does not hold all of Full Throttle's videos) */
 	if (getenv("GW_NOMAP")) {
@@ -469,11 +486,11 @@ static void host_progress(int pct) { fprintf(stderr, "\rpack: %d%%", pct); if (p
 /* The pack is mapped in pieces as on the console (svm_pack_split), each in a mapping of its
    own followed by an unreadable page: an access through the wrong piece, or past the end of
    one, crashes here instead of reading the neighbour. GW_PACK_WHOLE=1: one mapping. */
-static struct { char path[512]; const pack_head_t *head; int pieces; uint32_t start[SVM_PACK_MAX_PIECES]; const uint8_t *at[SVM_PACK_MAX_PIECES]; } packs[2];
+static struct { char path[512]; const pack_head_t *head; int pieces; uint32_t start[SVM_PACK_MAX_PIECES]; const uint8_t *at[SVM_PACK_MAX_PIECES]; } packs[6];
 
 const void *plat_pack_ptr(const pack_head_t *h, uint32_t off)
 {
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 6; i++)
 		if (packs[i].head == h) {
 			int k = packs[i].pieces - 1;
 			while (k > 0 && off < packs[i].start[k]) k--;
@@ -523,9 +540,11 @@ const void *plat_map_pack(const char *path)
 	char own[1024];
 	snprintf(own, sizeof own, "%s", ci(path));   /* ci()'s buffer is reused by the calls below */
 	path = own;
-	for (int i = 0; i < 2; i++) if (packs[i].head && !strcmp(packs[i].path, path)) return packs[i].head;
+	for (int i = 0; i < 6; i++) if (packs[i].head && !strcmp(packs[i].path, path)) return packs[i].head;
 	plat_stat_t st = plat_stat(path);
-	if (getenv("GW_MAP_ALL") || st.size <= (24u << 20)) return NULL;
+	if (getenv("GW_MAP_ALL")) return NULL;
+	if (bs2_clu(path, st.size)) { if (bs_not_listed(path)) return NULL; }
+	else if (st.size <= (24u << 20)) return NULL;
 	if (!svm_pack_candidate(path, st.size)) return NULL;
 	char dst[600];
 	snprintf(dst, sizeof dst, "%s.gwpack", path);
@@ -543,7 +562,7 @@ const void *plat_map_pack(const char *path)
 		fclose(f);
 	}
 	int slot = -1;
-	for (int i = 0; i < 2; i++) if (!packs[i].head) { slot = i; break; }
+	for (int i = 0; i < 6; i++) if (!packs[i].head) { slot = i; break; }
 	if (slot < 0) return NULL;
 	f = fopen(dst, "rb");
 	if (!f) return NULL;
