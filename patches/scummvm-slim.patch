@@ -17248,8 +17248,210 @@ index 5cc7d430465..8b8ea11dbfb 100644
  
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
+diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
+index a7319a02862..5ec96597f6a 100644
+--- a/engines/sword2/animation.cpp
++++ b/engines/sword2/animation.cpp
+@@ -22,6 +22,11 @@
+  */
+ 
+ #include "common/file.h"
++#include "audio/audiostream.h"
++#include "audio/mixer.h"
++#include "audio/decoders/raw.h"
++#include "common/events.h"
++#include "graphics/paletteman.h"
+ #include "common/mutex.h"
+ #include "common/system.h"
+ #include "common/textconsole.h"
+@@ -414,6 +419,169 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+ 	scaledFrame.free();
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: the cutscenes as .gwv films (tools/smk2gwv.py: the Smacker film already decoded,
++// at the size the panel shows, as each frame's changes), as Broken Sword's
++// (engines/sword1/animation.cpp): read from the card a frame at a time, straight into the
++// screen. The voices are not in the film: each line of the sequence's text list is spoken from
++// the speech cluster when its frame comes, as the original player does.
++bool gwPlayFilm(Sword2Engine *vm, OSystem *sys, const char *name, MovieText *texts, uint32 numTexts, uint32 leadIn, uint32 leadOut) {
++	Common::File f;
++	if (!f.open(Common::Path(Common::String::format("%s.gwv", name))))
++		return false;
++	byte head[32];
++	if (f.read(head, 32) != 32 || memcmp(head, "GWV1", 4))
++		return false;
++	const int w = READ_LE_UINT16(head + 4), h = READ_LE_UINT16(head + 6), frames = READ_LE_UINT16(head + 8);
++	const uint32 us = READ_LE_UINT32(head + 12), rate = READ_LE_UINT32(head + 16);
++
++	Audio::QueuingAudioStream *audio = rate ? Audio::makeQueuingAudioStream(rate, false) : nullptr;
++	Audio::SoundHandle handle;
++	if (audio)
++		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, audio);
++	if (leadIn)
++		vm->_sound->playMovieSound(leadIn, kLeadInSound);
++	const int leadOutFrame = frames > 60 ? frames - 60 : frames;
++	uint32 curText = 0;
++
++	{
++		Graphics::Surface *s = sys->lockScreen();
++		s->fillRect(Common::Rect(s->w, s->h), 0);
++		sys->unlockScreen();
++	}
++	enum { WIN = 2048 };
++	byte win[WIN];
++	uint32 left = 0, at = 0, got = 0;
++	auto more = [&]() -> bool {
++		if (at < got)
++			return true;
++		if (!left)
++			return false;
++		got = f.read(win, MIN<uint32>(left, WIN));
++		left -= got;
++		at = 0;
++		return got > 0;
++	};
++	auto byteAt = [&]() -> int { return more() ? win[at++] : -1; };
++	auto copyOut = [&](byte *d, uint32 n) -> bool {
++		while (n) {
++			if (!more())
++				return false;
++			const uint32 k = MIN<uint32>(n, got - at);
++			if (d) {
++				memcpy(d, win + at, k);
++				d += k;
++			}
++			at += k;
++			n -= k;
++		}
++		return true;
++	};
++
++	const uint32 start = sys->getMillis();
++	bool skipped = false, broken = false;
++	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
++		// the sequence's lines, spoken at their frames
++		if (curText < numTexts && k >= texts[curText]._endFrame)
++			curText++;
++		if (curText < numTexts && k >= texts[curText]._startFrame && !texts[curText]._played) {
++			MovieText *text = &texts[curText];
++			uint32 res = text->_textNumber / SIZE;
++			byte *textData = vm->fetchTextLine(vm->_resman->openResource(res), text->_textNumber & 0xffff);
++			text->_speechId = READ_LE_UINT16(textData);
++			vm->_resman->closeResource(res);
++			if (text->_speechId && !vm->_sound->isSpeechMute())
++				vm->_sound->playCompSpeech(text->_speechId, 16, 0);
++			text->_played = true;
++		}
++		if (leadOut && k == leadOutFrame)
++			vm->_sound->playMovieSound(leadOut, kLeadOutSound);
++
++		left = f.readUint32LE();
++		at = got = 0;
++		if (f.eos() || left < 3)
++			break;
++		const int flags = byteAt();
++		if (flags & 1) {
++			byte pal[768];
++			if (!copyOut(pal, 768))
++				break;
++			sys->getPaletteManager()->setPalette(pal, 0, 256);
++		}
++		byte nb[2];
++		if (!copyOut(nb, 2))
++			break;
++		const uint n = READ_LE_UINT16(nb);
++		byte *pcm = audio && n ? (byte *)malloc(n * 2) : nullptr;
++		if (!copyOut(pcm, n * 2)) {
++			free(pcm);
++			break;
++		}
++		if (pcm)
++			audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
++
++		Graphics::Surface *s = sys->lockScreen();
++		const int x0 = (s->w - w) / 2, y0 = (s->h - h) / 2;
++		int x = 0, y = 0;
++		auto advance = [&](int c) { x += c; while (x >= w) { x -= w; y++; } };
++		for (int op; y < h && (op = byteAt()) >= 0;) {
++			int c = op & 63;
++			if (c == 63) {
++				byte e[2];
++				if (!copyOut(e, 2)) { broken = true; break; }
++				c += READ_LE_UINT16(e);
++			}
++			c++;
++			const int kind = op >> 6;
++			if (kind == 0) {
++				advance(c);
++				continue;
++			}
++			const int fill = kind == 2 ? byteAt() : 0;
++			while (c > 0 && y < h) {
++				const int k2 = MIN(c, w - x);
++				byte *d = (byte *)s->getBasePtr(x0 + x, y0 + y);
++				if (kind == 1) {
++					if (!copyOut(d, k2)) { broken = true; break; }
++				} else {
++					memset(d, fill, k2);
++				}
++				c -= k2;
++				advance(k2);
++			}
++			if (broken)
++				break;
++		}
++		sys->unlockScreen();
++		copyOut(nullptr, left + got - at);
++
++		const uint32 due = start + (uint32)((uint64)(k + 1) * us / 1000);
++		if (sys->getMillis() < due + us / 1000)
++			sys->updateScreen();
++		while (sys->getMillis() < due) {
++			Common::Event e;
++			while (sys->getEventManager()->pollEvent(e)) {
++				if (e.type == Common::EVENT_KEYDOWN || e.type == Common::EVENT_LBUTTONDOWN ||
++				    e.type == Common::EVENT_RBUTTONDOWN || e.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START)
++					skipped = true;
++			}
++			if (skipped)
++				break;
++			sys->delayMillis(5);
++		}
++	}
++	if (audio) {
++		audio->finish();
++		sys->getMixer()->stopHandle(handle);
++	}
++	if (skipped) {
++		vm->_sound->stopMovieSounds();
++		vm->_sound->stopSpeech();
++	}
++	return true;
++}
++#endif
++
+ ///////////////////////////////////////////////////////////////////////////////
+ // Factory function for creating the appropriate cutscene player
+ ///////////////////////////////////////////////////////////////////////////////
+diff --git a/engines/sword2/animation.h b/engines/sword2/animation.h
+index 9c057a22e86..e73bf5cca3b 100644
+--- a/engines/sword2/animation.h
++++ b/engines/sword2/animation.h
+@@ -59,6 +59,11 @@ struct MovieText {
+ 	}
+ };
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: the cutscene as a .gwv film (animation.cpp); false: there is no such film
++bool gwPlayFilm(Sword2Engine *vm, OSystem *sys, const char *name, MovieText *texts, uint32 numTexts, uint32 leadIn, uint32 leadOut);
++#endif
++
+ class MoviePlayer {
+ public:
+ 	MoviePlayer(Sword2Engine *vm, OSystem *system, Video::VideoDecoder *decoder, DecoderType decoderType);
 diff --git a/engines/sword2/function.cpp b/engines/sword2/function.cpp
-index 43de1af952a..6b4010d6a10 100644
+index 43de1af952a..312adb7421f 100644
 --- a/engines/sword2/function.cpp
 +++ b/engines/sword2/function.cpp
 @@ -148,6 +148,11 @@ int32 Logic::fnPreLoad(int32 *params) {
@@ -17264,6 +17466,25 @@ index 43de1af952a..6b4010d6a10 100644
  	_vm->_resman->openResource(params[0]);
  	_vm->_resman->closeResource(params[0]);
  	return IR_CONT;
+@@ -2143,7 +2148,18 @@ int32 Logic::fnPlaySequence(int32 *params) {
+ 
+ 	uint32 frameCount = Sword2Engine::isPsx() ? params[1] : 0;
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the film as a .gwv (animation.cpp), or nothing: a Smacker film cannot be
++	// decoded on the console
++	(void)frameCount;
++	for (uint32 i = 0; i < _sequenceTextLines; i++)
++		_sequenceTextList[i].reset();
++	if (!gwPlayFilm(_vm, _vm->_system, filename, _sequenceTextList, _sequenceTextLines, _smackerLeadIn, _smackerLeadOut))
++		warning("Cutscene '%s': no %s.gwv, skipped", filename, filename);
++	_moviePlayer = nullptr;
++#else
+ 	_moviePlayer = makeMoviePlayer(filename, _vm, _vm->_system, frameCount);
++#endif
+ 
+ 	if (_moviePlayer) {
+ 		Common::Error err = _moviePlayer->load(filename);
 diff --git a/engines/sword2/layers.cpp b/engines/sword2/layers.cpp
 index a00bb4f1d16..768496c6b88 100644
 --- a/engines/sword2/layers.cpp
@@ -18037,6 +18258,33 @@ index 4732388d491..f1401b3f8ae 100644
  	_scrollXTarget = sx;
  	_scrollYTarget = sy;
  }
+diff --git a/engines/sword2/sound.cpp b/engines/sword2/sound.cpp
+index 823ffc14201..ae8a66dc24b 100644
+--- a/engines/sword2/sound.cpp
++++ b/engines/sword2/sound.cpp
+@@ -219,12 +219,20 @@ void Sound::playMovieSound(int32 res, int type) {
+ 
+ 	// We want to close the resource right away, so to be safe we make a
+ 	// private copy of the sound;
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: played where it lies in the flash (half a megabyte the heap has not)
++	bool inFlash = _vm->_resman->gwInFlash(res);
++	byte *soundData = inFlash ? data : (byte *)malloc(len);
++#else
++	const bool inFlash = false;
+ 	byte *soundData = (byte *)malloc(len);
++#endif
+ 
+ 	if (soundData) {
+-		memcpy(soundData, data, len);
++		if (!inFlash)
++			memcpy(soundData, data, len);
+ 
+-		Common::MemoryReadStream *stream = new Common::MemoryReadStream(soundData, len, DisposeAfterUse::YES);
++		Common::MemoryReadStream *stream = new Common::MemoryReadStream(soundData, len, inFlash ? DisposeAfterUse::NO : DisposeAfterUse::YES);
+ 
+ 		// In PSX version we have nothing to skip here, as data starts
+ 		// right away.
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
 index d830e5f9a86..701ca8690e0 100644
 --- a/engines/sword2/sprite.cpp

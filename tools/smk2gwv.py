@@ -125,7 +125,9 @@ def main():
     w, h, num, den, rate = probe(src)
     # half size: every other column; every other row too, unless the film is stored at half
     # height already (Smacker's line-doubled films: 640x200 shown as 640x400)
-    ow, oh = (w + 1) // 2, (h + 1) // 2 if h > 240 else h
+    # (a film no wider than the panel is kept as it is: Broken Sword II's EYE.SMK, 320x240)
+    colstep = 2 if w > 320 else 1
+    ow, oh = (w + colstep - 1) // colstep, (h + 1) // 2 if h > 240 else h
     rowstep = 2 if h > 240 else 1
     us = round(1e6 * den / num)
     vid = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-f', 'rawvideo', '-pix_fmt', 'pal8', '-'],
@@ -147,7 +149,7 @@ def main():
             raw = vid.stdout.read(fsz)
             if len(raw) < fsz:
                 break
-            img = np.frombuffer(raw[:w * h], dtype=np.uint8).reshape(h, w)[::rowstep, ::2]
+            img = np.frombuffer(raw[:w * h], dtype=np.uint8).reshape(h, w)[::rowstep, ::colstep]
             cur = np.ascontiguousarray(img).reshape(-1)
             bgra = np.frombuffer(raw[w * h:], dtype=np.uint8).reshape(256, 4)
             pal = bgra[:, [2, 1, 0]].tobytes()
