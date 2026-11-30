@@ -851,21 +851,26 @@ static bool copy_go(void) { return !odroid_overlay_progress_poll_cancel(); }
    go in under their own names and keys, which the menu knows nothing of. So the core puts the
    .scummvm file in the flash too, as it is, with the firmware's own call for a whole file.
 
-   When: right after the first piece of the game is in the flash, found there or just copied
-   (flash_seen). The cache is a ring that overwrites its oldest data, so a mark that sits next
-   to the first piece goes when the game starts to go; a game with nothing in the flash (no
-   room, or the copy cancelled before its first piece) is never marked; and a mark lost on its
-   own -- the .scummvm file edited: its date and size are part of the key -- comes back the next
-   time the game is started. It cannot be made exact: the firmware has no call to drop an entry,
-   so a copy cancelled half way, or the index (256 entries, replaced in turn when full) letting
-   go of the data but not of the mark, leaves a game marked that starts with a copy.
+   When: just BEFORE the first piece of the game is copied (mark_before_copy), or, for a game
+   whose pieces are in the flash already, when the first of them is found there (flash_seen).
+   The cache is a ring that overwrites its oldest data, so a mark written before the game's
+   first piece is overwritten before any of the game is. (It used to be written after the
+   first piece: on the console, a 37 MB game copied later took that first piece and left the
+   mark, and the game was listed as in the flash and started with a copy.) A game that never
+   gets as far as a copy is not marked, and a mark lost on its own -- the .scummvm file edited:
+   its date and size are part of the key -- comes back the next time the game is started.
+   It cannot be made exact: the firmware has no call to drop an entry, so a game marked after
+   its data (copied by an older core, or its mark lost), a copy cancelled or out of room, or
+   the index (256 entries, replaced in turn when full) letting go of the data but not of the
+   mark, leave a game marked that starts with a copy.
 
    What it costs: one erase block of the flash and one entry of the index. A block is 4 KB on
    most chips and 256 KB on the Spansion ones, and the ABI does not say which is fitted. But
    everything in the cache starts on a block boundary, so one address that is not a multiple of
    256 KB proves the blocks are smaller: the mark waits for that, and on a chip with 256 KB
-   blocks it is never written. (On a 4 KB chip a piece lands on such a multiple once in 64: the
-   mark then waits for the next piece; a game of one piece may stay unmarked.)
+   blocks it is never written. The first address looked at is the engine image's own, which
+   is in the flash before any game is (flash_know); on a 4 KB chip it lands on such a multiple
+   once in 64, and the mark then waits for a piece of the game that does not.
 
    The firmware draws its "Storing in flash memory" bar for any file it writes, and this is not
    a step to show: the screen is black while it does (a CLUT of 256 blacks -- the bar is drawn in
@@ -896,6 +901,24 @@ static void mark_game(void)
 		else lcd_set_clut(g_pal_seen ? g_hw : g_small_clut, g_pal_seen ? 256 : 16);
 		plat_redraw();
 	}
+}
+/* Where this engine image is in the flash: the first evidence of the chip's block size, there
+   before any piece of a game. The image was put in the flash by the loader under this path, so
+   this is a cache hit: nothing is written and no bar is drawn. */
+extern char svm_core_path[];
+static void flash_know(void)
+{
+	static bool done;
+	if (done || !svm_core_path[0]) return;
+	done = true;
+	uint32_t n = 0;
+	g_flash_bits |= (uint32_t)(uintptr_t)odroid_overlay_cache_file_in_flash_relocate(svm_core_path, &n, false, NULL);
+}
+/* a piece of the game is about to be copied to the flash */
+static void mark_before_copy(void)
+{
+	flash_know();
+	mark_game();
 }
 /* p: where a piece of the game is in the flash (NULL: it is not) */
 static const uint8_t *flash_seen(const uint8_t *p)
@@ -985,6 +1008,7 @@ static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h
 	static flash_stream_t st;                 /* (the firmware's: the caller owns it) */
 	uint8_t *buf = (uint8_t *)malloc(16384);
 	if (!buf) return NULL;
+	mark_before_copy();
 	if (!plat_fseek(f, (int32_t)start, 0) || !store_data_begin(&st, key, len)) { free(buf); return NULL; }
 	uint8_t last = 0xff;
 	for (uint32_t left = len; left;) {
@@ -1068,6 +1092,7 @@ const uint8_t *plat_blob(const char *key, const char *path, uint32_t *size, int 
 	static flash_stream_t fs;                 /* (the firmware's: the caller owns it) */
 	logf_("ScummVM: copying %s to the flash (%lu KB)\n", path, (unsigned long)(st.size / 1024));
 	log_save();
+	mark_before_copy();
 	if (!buf || !store_data_begin(&fs, key, st.size)) {
 		free(buf);
 		if (f) plat_fclose(f);
@@ -1204,6 +1229,7 @@ static void cache_rel(const char *name, uint32_t size)
 	if (g_fixed_key) snprintf(path, sizeof path, "%s///%s", g_game, name);
 	uint32_t got = 0;
 	/* (the firmware's bar, "Storing in flash memory...", with "B: Cancel": B goes back to the menu) */
+	mark_before_copy();                      /* (this call copies the file, if it is not there) */
 	uint8_t *p = odroid_overlay_cache_file_in_flash_relocate_cancellable(path, &got, false, decrypt_chunk);
 	uint8_t fixed = g_fixed_key;
 	g_fixed_key = 0;
