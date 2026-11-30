@@ -122,6 +122,16 @@ Open a section:
 
    Games copied to the flash by an older version of this core are copied once more (their
    data files are now stored decrypted, see "How it is made").
+
+   A game that is in the flash is marked in Retro-Go's game list, as with the other systems.
+   The mark is the game's `.scummvm` file, which the core also copies to the flash (the list
+   only looks for the file it shows). It is put there when the game is started: a game
+   copied before this version gets its mark the first time it is opened, and editing the
+   `.scummvm` file drops the mark until the game is opened again. The mark takes one erase
+   block of the flash: 4 KB on most chips. On chips with 256 KB blocks (Spansion) it is not
+   written, so games are not marked there. It is a hint, not a guarantee: after a copy
+   cancelled half way, or once other games have pushed part of this one out of the flash, a
+   marked game may still start with a copy.
 5. **CD audio tracks** (`track1.mp3`, `track2.flac`…: the music, and in some games the
    speech): FLAC, MP3 and Ogg Vorbis all work. **FLAC with a seek table is the best choice.**
    To start a track part-way through, an MP3 has to be read from its beginning up to that
@@ -620,6 +630,17 @@ Abre una sección:
 
    Los juegos que una versión anterior de este core ya copió a la flash se copian una vez
    más (sus ficheros de datos ahora se guardan descifrados, ver "Cómo está hecho").
+
+   Un juego que está en la flash sale marcado en la lista de juegos de Retro-Go, como en
+   los demás sistemas. La marca es el fichero `.scummvm` del juego, que el core copia
+   también a la flash (la lista solo busca el fichero que muestra). Se pone al arrancar el
+   juego: uno copiado antes de esta versión recibe su marca la primera vez que se abre, y
+   editar el fichero `.scummvm` quita la marca hasta que el juego se vuelva a abrir. La
+   marca ocupa un bloque de borrado de la flash: 4 KB en la mayoría de los chips. En los
+   chips con bloques de 256 KB (Spansion) no se escribe, así que ahí los juegos no salen
+   marcados. Es una pista, no una garantía: tras una copia cancelada a medias, o cuando
+   otros juegos han echado de la flash parte de este, un juego marcado puede arrancar con
+   una copia.
 5. **Pistas de audio de CD** (`track1.mp3`, `track2.flac`…: la música, y en algunos juegos
    las voces): funcionan FLAC, MP3 y Ogg Vorbis. **Lo mejor es FLAC con tabla de búsqueda.**
    Para empezar una pista por la mitad, un MP3 hay que leerlo desde el principio hasta ese

@@ -831,8 +831,10 @@ static const gw_i18n_entry_t i18n_copying[] = {
    goes back to the menu (copy_cancelled) -- the game cannot start half copied (SCI needs its
    pack in the flash), and the next launch offers the copy again. Returns false once B is down. */
 static bool g_copy_cancel;
+static int g_copy_pct;                  /* the copy bar's last value (mark_game draws it again) */
 static bool copy_bar(int pct)
 {
+	g_copy_pct = pct;
 	bool first = !g_bar_on;
 	bar_begin();
 	if (first) lcd_sleep_while_swap_pending();
@@ -842,6 +844,68 @@ static bool copy_bar(int pct)
 	return go;
 }
 static bool copy_go(void) { return !odroid_overlay_progress_poll_cancel(); }
+
+/* The launcher's "in flash" mark. Retro-Go marks a game in its list when the file it lists is
+   in the flash cache (gui_rom_flash_cache_probe: flash_file_is_cached(path), i.e. path + date +
+   size). For ScummVM that file is the .scummvm text file, which is never copied: the game's data
+   go in under their own names and keys, which the menu knows nothing of. So the core puts the
+   .scummvm file in the flash too, as it is, with the firmware's own call for a whole file.
+
+   When: right after the first piece of the game is in the flash, found there or just copied
+   (flash_seen). The cache is a ring that overwrites its oldest data, so a mark that sits next
+   to the first piece goes when the game starts to go; a game with nothing in the flash (no
+   room, or the copy cancelled before its first piece) is never marked; and a mark lost on its
+   own -- the .scummvm file edited: its date and size are part of the key -- comes back the next
+   time the game is started. It cannot be made exact: the firmware has no call to drop an entry,
+   so a copy cancelled half way, or the index (256 entries, replaced in turn when full) letting
+   go of the data but not of the mark, leaves a game marked that starts with a copy.
+
+   What it costs: one erase block of the flash and one entry of the index. A block is 4 KB on
+   most chips and 256 KB on the Spansion ones, and the ABI does not say which is fitted. But
+   everything in the cache starts on a block boundary, so one address that is not a multiple of
+   256 KB proves the blocks are smaller: the mark waits for that, and on a chip with 256 KB
+   blocks it is never written. (On a 4 KB chip a piece lands on such a multiple once in 64: the
+   mark then waits for the next piece; a game of one piece may stay unmarked.)
+
+   The firmware draws its "Storing in flash memory" bar for any file it writes, and this is not
+   a step to show: the screen is black while it does (a CLUT of 256 blacks -- the bar is drawn in
+   CLUT slots, which hold the firmware's colours only under a CLUT of 32 or fewer), and what was
+   there goes back: the copy bar at its value, or the game's frame. */
+static uint32_t g_flash_bits;
+static bool g_mark_tried;
+static void mark_game(void)
+{
+	if (g_mark_tried || !ACTIVE_FILE || !ACTIVE_FILE->path[0]) return;
+	if (!(g_flash_bits & 0x3ffff)) return;  /* (all on 256 KB boundaries so far) */
+	g_mark_tried = true;
+	static const uint32_t black[256];
+	bool bar = g_bar_on;
+	lcd_sleep_while_swap_pending();
+	lcd_clear_buffers();
+	lcd_set_clut(black, 256);
+	uint32_t n = 0;
+	uint8_t *m = odroid_overlay_cache_file_in_flash_relocate(ACTIVE_FILE->path, &n, false, NULL);
+	logf_("ScummVM: %s %s (the menu's mark)\n", ACTIVE_FILE->path, m ? "is in the flash" : "could not be put in the flash");
+	lcd_sleep_while_swap_pending();
+	lcd_clear_buffers();
+	if (bar) {
+		lcd_set_clut(g_small_clut, 16);
+		if (!g_prep_on && !copy_bar(g_copy_pct)) g_copy_cancel = true;
+	} else {
+		if (g_pal_dirty) pal_flush();
+		else lcd_set_clut(g_pal_seen ? g_hw : g_small_clut, g_pal_seen ? 256 : 16);
+		plat_redraw();
+	}
+}
+/* p: where a piece of the game is in the flash (NULL: it is not) */
+static const uint8_t *flash_seen(const uint8_t *p)
+{
+	if (p) {
+		g_flash_bits |= (uint32_t)(uintptr_t)p;
+		mark_game();
+	}
+	return p;
+}
 void plat_quit(void);
 static void copy_cancelled(void)
 {
@@ -917,7 +981,7 @@ static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h
 	         (unsigned long)h->src_sum, (unsigned long)h->total, k);
 	uint32_t got = 0;
 	const uint8_t *p = lookup_data_in_flash(key, &got);
-	if (p && got == len) { *done += len; return p; }
+	if (p && got == len) { *done += len; return flash_seen(p); }
 	static flash_stream_t st;                 /* (the firmware's: the caller owns it) */
 	uint8_t *buf = (uint8_t *)malloc(16384);
 	if (!buf) return NULL;
@@ -934,7 +998,7 @@ static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h
 		if (!go) { store_data_abort(&st); free(buf); g_copy_cancel = true; return NULL; }
 	}
 	free(buf);
-	return store_data_finish(&st);
+	return flash_seen(store_data_finish(&st));
 }
 
 static void cache_pack(const char *name, uint32_t size)
@@ -997,7 +1061,7 @@ const uint8_t *plat_blob(const char *key, const char *path, uint32_t *size, int 
 	const uint8_t *p = lookup_data_in_flash(key, &got);
 	plat_stat_t st = { 0 };
 	if (path) st = plat_stat(path);
-	if (p && !force && (!st.exists || got == st.size)) { *size = got; return p; }
+	if (p && !force && (!st.exists || got == st.size)) { *size = got; return flash_seen(p); }
 	if (!st.exists || st.is_dir || !st.size) return NULL;
 	void *f = plat_fopen(path, "rb");
 	uint8_t *buf = f ? (uint8_t *)malloc(16384) : NULL;
@@ -1050,7 +1114,7 @@ out:
 	bar_end(true);
 	if (p) *size = st.size;
 	logf_("ScummVM: %s %s external flash\n", path, p ? "copied into" : "could not be copied into");
-	return p;
+	return flash_seen(p);
 }
 
 const void *plat_map_pack(const char *path)
@@ -1150,6 +1214,7 @@ static void cache_rel(const char *name, uint32_t size)
 	g_map[g_mapped].data = p;
 	g_map[g_mapped].size = got;
 	g_mapped++;
+	flash_seen(p);
 }
 
 /* Subfolders (SCUMM v7: DATA/ with the fonts and the bike scenes' tables, VIDEO/ with the
