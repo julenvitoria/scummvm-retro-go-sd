@@ -445,7 +445,9 @@ int main(int argc, char **argv)
 	for (int i = 2; i < argc && n < 30; i++) args[n++] = argv[i];
 	if (argc == 2) args[n++] = "--auto-detect";   /* as on the console */
 	char zone[512];
-	snprintf(zone, sizeof zone, "%s/sword1_zone.sav", g_saves);
+	char bs2[600];
+	snprintf(bs2, sizeof bs2, "%s/clusters/resource.tab", g_game);
+	snprintf(zone, sizeof zone, "%s/sword%d_zone.sav", g_saves, access(ci(bs2), F_OK) == 0 ? 2 : 1);
 	struct stat zst;
 	if (stat(zone, &zst) == 0 && zst.st_size > 0) { args[n++] = "-x"; args[n++] = "98"; }   /* as the console */
 	else if (getenv("GW_RGLOAD") && !atoi(getenv("GW_RGLOAD"))) {
@@ -562,6 +564,16 @@ const void *plat_map_pack(const char *path)
 
 /* patches/scummvm-slim.patch (SwordEngine::gwZoneCheck): on the console, back to the launcher
    to put that cluster in the flash (platform_core.c); here, the list and the end of the run */
+void gw_sword2_zone(const char *cluster)
+{
+	char p[512];
+	snprintf(p, sizeof p, "%s/sword2_zones.txt", g_saves);
+	FILE *f = fopen(p, "w");
+	if (f) { fprintf(f, "%s\n", cluster); fclose(f); }
+	fprintf(stderr, "ScummVM: Broken Sword II: %s is not in the flash; saved, for the next start\n", cluster);
+	exit(0);
+}
+
 void gw_sword1_zone(const char *cluster)
 {
 	char p[512];

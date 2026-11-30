@@ -17248,6 +17248,36 @@ index 5cc7d430465..8b8ea11dbfb 100644
  
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
+diff --git a/engines/sword2/function.cpp b/engines/sword2/function.cpp
+index 43de1af952a..6b4010d6a10 100644
+--- a/engines/sword2/function.cpp
++++ b/engines/sword2/function.cpp
+@@ -148,6 +148,11 @@ int32 Logic::fnPreLoad(int32 *params) {
+ 
+ 	// params:	0 resource to preload
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: nothing to gain (what is in the flash is there already) and a megabyte
++	// to lose (what is not would be loaded into the heap for nothing)
++	return IR_CONT;
++#endif
+ 	_vm->_resman->openResource(params[0]);
+ 	_vm->_resman->closeResource(params[0]);
+ 	return IR_CONT;
+diff --git a/engines/sword2/layers.cpp b/engines/sword2/layers.cpp
+index a00bb4f1d16..768496c6b88 100644
+--- a/engines/sword2/layers.cpp
++++ b/engines/sword2/layers.cpp
+@@ -55,6 +55,9 @@ void Screen::initBackground(int32 res, int32 new_palette) {
+ 
+ 	assert(res);
+ 
++#ifdef GW_SWORD2_SLIM
++	_vm->gwZoneCheck(res);
++#endif
+ 	_vm->_sound->clearFxQueue(false);
+ 	waitForFade();
+ 
 diff --git a/engines/sword2/memory.cpp b/engines/sword2/memory.cpp
 index e0c1cf00332..5294b138f85 100644
 --- a/engines/sword2/memory.cpp
@@ -17645,21 +17675,22 @@ index 582aadd667a..c1e11583d8f 100644
  		if (_blockSurfaces[i]) {
  			for (int j = 0; j < _xBlocks[i] * _yBlocks[i]; j++)
 diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
-index a290e756b33..7de1e6103d6 100644
+index a290e756b33..8732e23fbb2 100644
 --- a/engines/sword2/resman.cpp
 +++ b/engines/sword2/resman.cpp
-@@ -39,6 +39,10 @@
+@@ -39,6 +39,11 @@
  
  #define Debug_Printf _vm->_debugger->debugPrintf
  
 +#ifdef GW_SWORD2_SLIM
 +const byte *gwDirectResource(Common::SeekableReadStream *stream, uint32 n, byte enc);   // src/gw_system.cpp
++bool gwStreamMapped(Common::SeekableReadStream *stream);                                 // (likewise)
 +#endif
 +
  namespace Sword2 {
  
  // Welcome to the easy resource manager - written in simple code for easy
-@@ -311,6 +315,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -311,6 +316,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  		debug(6, "res len %d", len);
  
@@ -17669,7 +17700,7 @@ index a290e756b33..7de1e6103d6 100644
  		if (res == ENGLISH_SPEECH_FONT_ID && _vm->_isKorTrs) {
  			// Load Korean Font
  			uint32 korFontSize = 0;
-@@ -333,12 +340,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -333,12 +341,32 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  			len += korFontSize;
  		} else {
@@ -17702,7 +17733,7 @@ index a290e756b33..7de1e6103d6 100644
  		}
  
  		debug(3, "Loaded resource '%s' (%d) from '%s' on CD %d (%d)", fetchName(_resList[res].ptr), res, _resFiles[cluFileNum].fileName, getCD(), _resFiles[cluFileNum].cd);
-@@ -405,6 +432,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -405,6 +433,9 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  		file->close();
  		delete file;
  
@@ -17712,7 +17743,32 @@ index a290e756b33..7de1e6103d6 100644
  		_usedMem += len;
  		checkMemUsage();
  	} else if (_resList[res].refCount == 0)
-@@ -583,7 +613,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
+@@ -415,6 +446,24 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+ 	return _resList[res].ptr;
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++bool ResourceManager::gwClusterInFlash(uint32 res, char *name, int nameSize) {
++	uint16 cluFileNum = _resConvTable[res * 2];
++	if (cluFileNum == 0xffff)
++		return true;
++	Common::strlcpy(name, _resFiles[cluFileNum].fileName, nameSize);
++	char *dot = strrchr(name, '.');
++	if (dot)
++		*dot = 0;
++	for (char *c = name; *c; c++)
++		*c = tolower(*c);
++	Common::File file;
++	if (!file.open(_resFiles[cluFileNum].fileName))
++		return true;                             // (not our business: the engine asks for the CD)
++	return gwStreamMapped(file.gwStream());
++}
++#endif
++
+ void ResourceManager::closeResource(uint32 res) {
+ 	assert(res < _totalResFiles);
+ 
+@@ -583,7 +632,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
  }
  
  void ResourceManager::checkMemUsage() {
@@ -17725,7 +17781,7 @@ index a290e756b33..7de1e6103d6 100644
  		// we're using up more memory than we wanted to. free some old stuff.
  		// Newly loaded objects are added to the start of the list,
  		// we start freeing from the end, to free the oldest items first
-@@ -594,6 +629,9 @@ void ResourceManager::checkMemUsage() {
+@@ -594,6 +648,9 @@ void ResourceManager::checkMemUsage() {
  
  			_vm->_memory->memFree(tmp->ptr);
  			tmp->ptr = nullptr;
@@ -17735,7 +17791,7 @@ index a290e756b33..7de1e6103d6 100644
  			_usedMem -= tmp->size;
  		} else {
  			warning("%d bytes of memory used, but cache list is empty", _usedMem);
-@@ -609,6 +647,9 @@ void ResourceManager::remove(int res) {
+@@ -609,6 +666,9 @@ void ResourceManager::remove(int res) {
  		_vm->_memory->memFree(_resList[res].ptr);
  		_resList[res].ptr = nullptr;
  		_resList[res].refCount = 0;
@@ -17746,7 +17802,7 @@ index a290e756b33..7de1e6103d6 100644
  	}
  }
 diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
-index b12fb2b74fa..ea417daac1a 100644
+index b12fb2b74fa..699975063a0 100644
 --- a/engines/sword2/resman.h
 +++ b/engines/sword2/resman.h
 @@ -28,7 +28,13 @@ namespace Common {
@@ -17773,16 +17829,73 @@ index b12fb2b74fa..ea417daac1a 100644
  };
  
  struct ResourceFile {
-@@ -84,6 +93,9 @@ public:
+@@ -84,6 +93,11 @@ public:
  	Resource *getResList() { return _resList; }
  
  	byte *openResource(uint32 res, bool dump = false);
 +#ifdef GW_SWORD2_SLIM
 +	bool gwInFlash(uint32 res) { return _resList[res].ptr && _resList[res].gwFlash; }
++	// is the cluster of this resource in the flash? name: the cluster's, without ".clu"
++	bool gwClusterInFlash(uint32 res, char *name, int nameSize);
 +#endif
  	void closeResource(uint32 res);
  
  	bool checkValid(uint32 res);
+diff --git a/engines/sword2/saveload.cpp b/engines/sword2/saveload.cpp
+index 390fa777645..755dc2ae726 100644
+--- a/engines/sword2/saveload.cpp
++++ b/engines/sword2/saveload.cpp
+@@ -123,6 +123,32 @@ uint32 Sword2Engine::saveGame(uint16 slotNo, const byte *desc) {
+ 	return errorCode;
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++extern "C" void gw_sword2_zone(const char *cluster);   // src/platform_*.c: back to the launcher
++
++// Game & Watch: the clusters of the part of the game being played are in the flash, not all
++// (260 MB). The room about to be set up is in one that is not: the game is saved as it is
++// (slot 98) with that room as its own -- the room's manager script, which got here, starts
++// again from its top when the save is loaded -- and the platform makes room for the cluster
++// at the next start, which goes on from that save. (A game being loaded never gets here: it
++// was written to slot 98 as it is, restoreFromBuffer.)
++void Sword2Engine::gwZoneCheck(uint32 screenRes) {
++	char name[20];
++	if (_resman->gwClusterInFlash(screenRes, name, sizeof(name)))
++		return;
++	// (no run list yet: the game's start script got here, there is nothing to save -- the
++	// next start is a new game again, with its first zone in the flash)
++	if (_logic->getRunList()) {
++		ScreenInfo *screenInfo = _screen->getScreenInfo();
++		uint32 was = screenInfo->background_layer_id;
++		screenInfo->background_layer_id = screenRes;
++		saveGame(98, (const byte *)"Game & Watch");
++		screenInfo->background_layer_id = was;
++	}
++	gw_sword2_zone(name);
++}
++#endif
++
+ uint32 Sword2Engine::saveData(uint16 slotNo, byte *buffer, uint32 bufferSize) {
+ 	Common::String saveFileName = getSaveStateName(slotNo);
+ 
+@@ -255,6 +281,17 @@ uint32 Sword2Engine::restoreFromBuffer(byte *buffer, uint32 size) {
+ 
+ 	uint32 screenId = readS.readUint32LE();
+ 	uint32 runListId = readS.readUint32LE();
++#ifdef GW_SWORD2_SLIM
++	{
++		// Game & Watch: a game in a part of the world that is not in the flash: this same
++		// save is the one the next start goes on from
++		char name[20];
++		if (!_resman->gwClusterInFlash(screenId, name, sizeof(name))) {
++			saveData(98, buffer, size);
++			gw_sword2_zone(name);
++		}
++	}
++#endif
+ 	uint32 feetX = readS.readUint32LE();
+ 	uint32 feetY = readS.readUint32LE();
+ 	uint32 musicId = readS.readUint32LE();
 diff --git a/engines/sword2/screen.cpp b/engines/sword2/screen.cpp
 index 22d36f1675f..65906d47b97 100644
 --- a/engines/sword2/screen.cpp
@@ -18070,6 +18183,37 @@ index d830e5f9a86..701ca8690e0 100644
  	_lightMask = (byte *)malloc(s->w * s->h);
  	if (!_lightMask)
  		return RDERR_OUTOFMEMORY;
+diff --git a/engines/sword2/sword2.cpp b/engines/sword2/sword2.cpp
+index 39d8a2d7c20..11199f95cb6 100644
+--- a/engines/sword2/sword2.cpp
++++ b/engines/sword2/sword2.cpp
+@@ -232,7 +232,12 @@ Common::Error Sword2Engine::run() {
+ 		_logic->writeVar(DEMO, 0);
+ 
+ 	if (_saveSlot != -1) {
++#ifdef GW_SWORD2_SLIM
++		// (slot 98, the save between two zones, is emptied as it is read: not opened twice)
++		if (_saveSlot == 98 || saveExists(_saveSlot))
++#else
+ 		if (saveExists(_saveSlot))
++#endif
+ 			restoreGame(_saveSlot);
+ 		else {
+ 			RestoreDialog dialog(this);
+diff --git a/engines/sword2/sword2.h b/engines/sword2/sword2.h
+index 353ee5731de..601a7635523 100644
+--- a/engines/sword2/sword2.h
++++ b/engines/sword2/sword2.h
+@@ -220,6 +220,9 @@ public:
+ 	byte *fetchPaletteMatchTable(byte *screenFile);
+ 
+ 	uint32 saveGame(uint16 slotNo, const byte *description);
++#ifdef GW_SWORD2_SLIM
++	void gwZoneCheck(uint32 screenRes);
++#endif
+ 	uint32 restoreGame(uint16 slotNo);
+ 	uint32 getSaveDescription(uint16 slotNo, byte *description);
+ 	bool saveExists();
 diff --git a/engines/touche/graphics.cpp b/engines/touche/graphics.cpp
 index 5a6652ef826..967847a0d35 100644
 --- a/engines/touche/graphics.cpp

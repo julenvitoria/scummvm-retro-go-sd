@@ -1280,10 +1280,18 @@ static void cache_sub(const char *name, bool is_dir, uint32_t size, void *arg)
    world) as many as fit, the most recently needed first (SAVE_DIR/sword1_zones.txt). The game
    reaching a room whose zone is not in the flash saves itself between the two rooms and comes
    back here (gw_sword1_zone): the next start puts that zone in and goes on from that save. */
-#define BS_ZONES_FILE SAVE_DIR "/sword1_zones.txt"
-#define BS_ZONE_SAVE SAVE_DIR "/sword1_zone.sav"
-static const char *const bs_fixed[] = { "swordres.rif", "scripts.clu", "compacts.clu", "text.clu", "general.clu", "maps.clu" };
-static const char *const bs_zones[] = { "paris1", "paris2", "paris3", "paris4", "ireland", "syria", "spain", "scotland", "train" };
+/* Broken Sword II (260 MB of clusters) likewise: the room's cluster is its zone
+   (Screen::initBackground -> gw_sword2_zone), files sword2_zones.txt and sword2_zone.sav. */
+static const char *const bs1_fixed[] = { "swordres.rif", "scripts.clu", "compacts.clu", "text.clu", "general.clu", "maps.clu" };
+static const char *const bs1_zones[] = { "paris1", "paris2", "paris3", "paris4", "ireland", "syria", "spain", "scotland", "train" };
+static const char *const bs2_fixed[] = { "resource.tab", "resource.inf", "cluster.tab", "scripts.clu", "text.clu", "font.clu", "general.clu", "players.clu" };
+static const char *const bs2_zones[] = { "paris", "docks", "quaramon", "warehous", "carib1", "carib2", "carib3", "jungle", "pyramid1", "pyramid2" };
+#define BS_MAX_ZONES 10
+static const char *const *bs_fixed = bs1_fixed, *const *bs_zones = bs1_zones;
+static unsigned bs_nfixed = sizeof bs1_fixed / sizeof bs1_fixed[0], bs_nzones = sizeof bs1_zones / sizeof bs1_zones[0];
+static const char *g_bs_zones_file = SAVE_DIR "/sword1_zones.txt", *g_bs_zone_save = SAVE_DIR "/sword1_zone.sav";
+#define BS_ZONES_FILE g_bs_zones_file
+#define BS_ZONE_SAVE g_bs_zone_save
 static char g_bs_dir[12];                 /* the clusters' folder under the game's ("clusters/" or "") */
 static bool g_bs;
 
@@ -1294,7 +1302,19 @@ static bool bs_detect(void)
 	if (plat_stat(p).exists) { strcpy(g_bs_dir, "clusters/"); return g_bs = true; }
 	snprintf(p, sizeof p, "%s/swordres.rif", g_game);
 	if (plat_stat(p).exists) { g_bs_dir[0] = 0; return g_bs = true; }
-	return false;
+	/* Broken Sword II */
+	snprintf(p, sizeof p, "%s/clusters/resource.tab", g_game);
+	if (plat_stat(p).exists) strcpy(g_bs_dir, "clusters/");
+	else {
+		snprintf(p, sizeof p, "%s/resource.tab", g_game);
+		if (!plat_stat(p).exists) return false;
+		g_bs_dir[0] = 0;
+	}
+	bs_fixed = bs2_fixed; bs_nfixed = sizeof bs2_fixed / sizeof bs2_fixed[0];
+	bs_zones = bs2_zones; bs_nzones = sizeof bs2_zones / sizeof bs2_zones[0];
+	g_bs_zones_file = SAVE_DIR "/sword2_zones.txt";
+	g_bs_zone_save = SAVE_DIR "/sword2_zone.sav";
+	return g_bs = true;
 }
 
 /* the external flash's size. The OCTOSPI's DEVSIZE is no help (256 MB on a 64 MB console: the
@@ -1323,15 +1343,15 @@ static int bs_zone_order(char order[][12], int *listed)
 	char buf[160] = "";
 	void *f = plat_fopen(BS_ZONES_FILE, "rb");
 	if (f) { buf[plat_fread(buf, sizeof buf - 1, f)] = 0; plat_fclose(f); }
-	for (char *t = strtok(buf, " \r\n,"); t && n < 9; t = strtok(NULL, " \r\n,"))
-		for (unsigned i = 0; i < 9; i++)
+	for (char *t = strtok(buf, " \r\n,"); t && n < (int)bs_nzones; t = strtok(NULL, " \r\n,"))
+		for (unsigned i = 0; i < bs_nzones; i++)
 			if (!strcasecmp(t, bs_zones[i])) {
 				int dup = 0;
 				for (int j = 0; j < n; j++) dup |= !strcmp(order[j], bs_zones[i]);
 				if (!dup) strcpy(order[n++], bs_zones[i]);
 			}
 	*listed = n ? n : 1;
-	for (unsigned i = 0; i < 9; i++) {
+	for (unsigned i = 0; i < bs_nzones; i++) {
 		int dup = 0;
 		for (int j = 0; j < n; j++) dup |= !strcmp(order[j], bs_zones[i]);
 		if (!dup) strcpy(order[n++], bs_zones[i]);
@@ -1347,7 +1367,7 @@ static void cache_sword1(void)
 	   of a 64 MB one: the common part and Paris 1 and 2 (52.3 MB) went in. */
 	uint32_t budget = flash_bytes() - (10u << 20), used = 0;
 	char rel[28], path[340];
-	char order[9][12];
+	char order[BS_MAX_ZONES][12];
 	int listed, n = bs_zone_order(order, &listed);
 	(void)n;
 	/* The zone needed last goes in before anything else, then the common part, then the
@@ -1365,7 +1385,7 @@ static void cache_sword1(void)
 			logf_("ScummVM: Broken Sword: %s first: %s\n", order[0], g_mapped != had ? "in the flash" : "NO ROOM");
 		}
 	}
-	for (unsigned i = 0; i < sizeof bs_fixed / sizeof bs_fixed[0]; i++) {
+	for (unsigned i = 0; i < bs_nfixed; i++) {
 		snprintf(rel, sizeof rel, "%s%s", g_bs_dir, bs_fixed[i]);
 		snprintf(path, sizeof path, "%s/%s", g_game, rel);
 		plat_stat_t st = plat_stat(path);
@@ -1425,6 +1445,8 @@ void gw_sword1_zone(const char *cluster)
 	odroid_system_switch_app(0);
 	for (;;) {}
 }
+
+void gw_sword2_zone(const char *cluster) { gw_sword1_zone(cluster); }
 
 static bool bs_zone_save_pending(void)
 {

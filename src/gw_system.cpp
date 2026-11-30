@@ -381,8 +381,14 @@ static char g_rgPath[256];
 class GWSaveFileManager : public DefaultSaveFileManager {
 	// Broken Sword's save between two rooms (SwordEngine::gwZoneCheck): slot 98, a file of
 	// its own, read once (it is emptied as it is loaded)
-	static Common::String zonePath() { return Common::String(plat_save_path()) + "/sword1_zone.sav"; }
-	static bool zone(const Common::String &name) { return name.equalsIgnoreCase("sword1.098"); }
+	// (Broken Sword II's likewise: Sword2Engine::gwZoneCheck, sword2_zone.sav)
+	static const char *g_zoneFile;
+	static Common::String zonePath() { return Common::String(plat_save_path()) + "/" + g_zoneFile; }
+	static bool zone(const Common::String &name) {
+		if (name.equalsIgnoreCase("sword1.098")) { g_zoneFile = "sword1_zone.sav"; return true; }
+		if (name.equalsIgnoreCase("sword2.098")) { g_zoneFile = "sword2_zone.sav"; return true; }
+		return false;
+	}
 	static bool redirected(const Common::String &name) {
 		// (SCUMM's <target>.s99, Beneath a Steel Sky's SKY-VM.099, the other engines' <name>.099,
 		// Operation Stealth's os.99, DreamWeb's DREAMWEB.D99)
@@ -429,6 +435,8 @@ public:
 		return out;
 	}
 };
+
+const char *GWSaveFileManager::g_zoneFile = "sword1_zone.sav";
 
 /* (weak: an engine image has only its own engine's -- Makefile, ENGINES) */
 extern "C" int gw_scumm_save(int slot) __attribute__((weak));       /* patches/scummvm-slim.patch (saveload.cpp) */
