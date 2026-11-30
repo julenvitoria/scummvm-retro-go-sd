@@ -1189,6 +1189,7 @@ static void provide_dat(const char *marker, const char *dat)
 }
 
 static bool g_drascula;
+static bool g_bs;                        /* (a Broken Sword: below) */
 static void cache_rel(const char *name, uint32_t size)
 {
 	size_t n = strlen(name);
