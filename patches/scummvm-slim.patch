@@ -17326,6 +17326,261 @@ index 640b3f57de0..5a0355eb4e6 100644
  	void memFree(byte *ptr);
  };
  
+diff --git a/engines/sword2/menu.cpp b/engines/sword2/menu.cpp
+index 399898c153b..cebf71e3da7 100644
+--- a/engines/sword2/menu.cpp
++++ b/engines/sword2/menu.cpp
+@@ -53,6 +53,10 @@ void Mouse::clearIconArea(int menu, int pocket, Common::Rect *r) {
+ 	r->left = RDMENU_ICONSTART + pocket * (menuIconWidth + RDMENU_ICONSPACING);
+ 	r->right = r->left + menuIconWidth;
+ 
++#ifdef GW_SWORD2_SLIM
++	_vm->_screen->gwFill(r->left, r->top, menuIconWidth, RDMENU_ICONDEEP, 0);
++	return;
++#endif
+ 	byte *dst = buf + r->top * screenWide + r->left;
+ 
+ 	for (int i = 0; i < RDMENU_ICONDEEP; i++) {
+@@ -184,7 +188,17 @@ void Mouse::processMenu() {
+ 				if (xoff != 0 && yoff != 0) {
+ 					byte *dst = buf + r2.top * screenWide + r2.left;
+ 					byte *src = _icons[menu][i];
+-
++#ifdef GW_SWORD2_SLIM
++					// (into the half-size view)
++					if (_pocketStatus[menu][i] != MAXMENUANIMS) {
++						byte tmp[RDMENU_ICONWIDE * RDMENU_ICONDEEP];
++						int tw = r2.right - r2.left, th = r2.bottom - r2.top;
++						_vm->_screen->scaleImageFast(tmp, tw, tw, th, src, menuIconWidth, menuIconWidth, RDMENU_ICONDEEP);
++						_vm->_screen->gwBlit(r2.left, r2.top, tmp, tw, tw, th, false);
++					} else
++						_vm->_screen->gwBlit(r2.left, r2.top, src, menuIconWidth, menuIconWidth, RDMENU_ICONDEEP, false);
++					if (0)
++#endif
+ 					if (_pocketStatus[menu][i] != MAXMENUANIMS) {
+ 						_vm->_screen->scaleImageFast(
+ 							dst, screenWide, r2.right - r2.left, r2.bottom - r2.top,
+diff --git a/engines/sword2/render.cpp b/engines/sword2/render.cpp
+index 582aadd667a..c1e11583d8f 100644
+--- a/engines/sword2/render.cpp
++++ b/engines/sword2/render.cpp
+@@ -35,11 +35,88 @@ namespace Sword2 {
+ 
+ #define RENDERAVERAGETOTAL 4
+ 
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: an image of the game's (640x480) screen, at x,y there, into the half-size
++// buffer: its pixels at even coordinates of the screen
++void Screen::gwBlit(int x, int y, const byte *src, int pitch, int w, int h, bool transparent) {
++	for (int i = y & 1; i < h; i += 2) {
++		int dy = (y + i) >> 1;
++		if (dy < 0 || dy >= GW_H)
++			continue;
++		const byte *s = src + i * pitch;
++		byte *d = _buffer + dy * GW_W;
++		for (int j = x & 1; j < w; j += 2) {
++			int dx = (x + j) >> 1;
++			if (dx >= 0 && dx < GW_W && (s[j] || !transparent))
++				d[dx] = s[j];
++		}
++	}
++}
++
++void Screen::gwFill(int x, int y, int w, int h, byte color) {
++	Common::Rect r((x + 1) >> 1, (y + 1) >> 1, (x + w + 1) >> 1, (y + h + 1) >> 1);
++	r.clip(Common::Rect(GW_W, GW_H));
++	for (int i = r.top; i < r.bottom; i++)
++		memset(_buffer + i * GW_W + r.left, color, r.width());
++}
++
++// a row of a layer: its runs of pixels, one at a time (false: no more)
++struct GwRow {
++	const byte *d;
++	int packets, pos;
++	bool zeros, raw;
++	GwRow(const byte *parallax, int row, int w) {
++		uint32 off = READ_LE_UINT32(parallax + Parallax::size() + 4 * row);
++		packets = -1;
++		if (!off)
++			return;
++		const byte *line = parallax + off;
++		packets = READ_LE_UINT16(line);
++		pos = READ_LE_UINT16(line + 2);
++		d = line + 4;
++		zeros = false;
++		raw = packets == 0;
++		if (raw)
++			packets = w;                        // (one run, the whole row)
++	}
++	bool next(const byte *&run, int &x0, int &n) {
++		if (packets < 0)
++			return false;
++		if (raw) {
++			run = d; x0 = pos; n = packets;
++			packets = -1;
++			return true;
++		}
++		while (packets > 0) {
++			packets--;
++			if (zeros) {
++				pos += *d++;
++				zeros = false;
++			} else if (!*d) {
++				d++;
++				zeros = true;
++			} else {
++				n = *d++;
++				run = d; x0 = pos;
++				d += n; pos += n;
++				zeros = true;
++				return true;
++			}
++		}
++		return false;
++	}
++};
++
++void Screen::updateRect(Common::Rect *r) {
++}
++
++#else
+ void Screen::updateRect(Common::Rect *r) {
+ 	_vm->_system->copyRectToScreen(_buffer + r->top * _screenWide + r->left,
+ 		_screenWide, r->left, r->top, r->right - r->left,
+ 		r->bottom - r->top);
+ }
++#endif
+ 
+ void Screen::blitBlockSurface(BlockSurface *s, Common::Rect *r, Common::Rect *clipRect) {
+ 	if (!r->intersects(*clipRect))
+@@ -234,6 +311,14 @@ void Screen::scaleImageGood(byte *dst, uint16 dstPitch, uint16 dstWidth, uint16
+  */
+ 
+ void Screen::plotPoint(int x, int y, uint8 color) {
++#ifdef GW_SWORD2_SLIM
++	x -= _scrollX;
++	y -= _scrollY;
++	if (x >= 0 && x < RENDERWIDE && y >= 0 && y < RENDERDEEP) {
++		_buffer[((y + MENUDEEP) >> 1) * GW_W + (x >> 1)] = color;
++		return;
++	}
++#endif
+ 	byte *buf = _buffer + MENUDEEP * RENDERWIDE;
+ 
+ 	x -= _scrollX;
+@@ -314,6 +399,39 @@ void Screen::renderParallax(byte *ptr, int16 l) {
+ 	else
+ 		y = ((int32)((yRes - (_screenDeep - MENUDEEP * 2)) * _scrollY) / (int32)(_locationDeep - (_screenDeep - MENUDEEP * 2)));
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the rows the panel shows, straight from the resource
++	if (_gwOpaque[l]) {
++		const byte *opaque = _gwOpaque[l];
++		int xb = _xBlocks[l];
++		for (int dy = 0; dy < RENDERDEEP / 2; dy++) {
++			int row = 2 * dy + y;
++			if (row < 0 || row >= yRes)
++				continue;
++			byte *dst = _buffer + (MENUDEEP / 2 + dy) * GW_W;
++			GwRow r2(ptr, row, xRes);
++			const byte *run;
++			int x0, n;
++			int blockRow = (row / BLOCKHEIGHT) * xb;
++			while (r2.next(run, x0, n)) {
++				int a = MAX<int>(x0, x), b = MIN<int>(x0 + n, x + RENDERWIDE);
++				a += (a - x) & 1;
++				for (int sx = a; sx < b; sx += 2) {
++					byte c = run[sx - x0];
++					if (!c) {
++						int blk = blockRow + sx / BLOCKWIDTH;
++						if (!(opaque[blk >> 3] & (1 << (blk & 7))))
++							continue;
++					}
++					dst[(sx - x) >> 1] = c;
++				}
++			}
++		}
++	}
++	_parallaxScrollX = _scrollX - x;
++	_parallaxScrollY = _scrollY - y;
++	return;
++#endif
+ 	Common::Rect clipRect;
+ 
+ 	// Leave enough space for the top and bottom menues
+@@ -369,6 +487,10 @@ void Screen::startRenderCycle() {
+ 	} else {
+ 		_scrollX = (int16)(_scrollXOld + ((_scrollXTarget - _scrollXOld) * (_startTime - _initialTime + _renderAverageTime)) / (_totalTime - _initialTime));
+ 		_scrollY = (int16)(_scrollYOld + ((_scrollYTarget - _scrollYOld) * (_startTime - _initialTime + _renderAverageTime)) / (_totalTime - _initialTime));
++#ifdef GW_SWORD2_SLIM
++		_scrollX &= ~1;                         // (see setScrollTarget)
++		_scrollY &= ~1;
++#endif
+ 		_renderTooSlow = false;
+ 	}
+ 
+@@ -431,6 +553,10 @@ bool Screen::endRenderCycle() {
+ 	} else {
+ 		_scrollX = (int16)(_scrollXOld + ((_scrollXTarget - _scrollXOld) * (_startTime - _initialTime + _renderAverageTime)) / (_totalTime - _initialTime));
+ 		_scrollY = (int16)(_scrollYOld + ((_scrollYTarget - _scrollYOld) * (_startTime - _initialTime + _renderAverageTime)) / (_totalTime - _initialTime));
++#ifdef GW_SWORD2_SLIM
++		_scrollX &= ~1;                         // (see setScrollTarget)
++		_scrollY &= ~1;
++#endif
+ 	}
+ 
+ 	if (_scrollX != _scrollXOld || _scrollY != _scrollYOld)
+@@ -482,6 +608,37 @@ int32 Screen::initializeBackgroundLayer(byte *parallax) {
+ 	_xBlocks[_layer] = (p.w + BLOCKWIDTH - 1) / BLOCKWIDTH;
+ 	_yBlocks[_layer] = (p.h + BLOCKHEIGHT - 1) / BLOCKHEIGHT;
+ 
++#ifdef GW_SWORD2_SLIM
++	{
++		// Game & Watch: which of the layer's blocks are opaque, for renderParallax()
++		int nb = _xBlocks[_layer] * _yBlocks[_layer];
++		uint16 *count = (uint16 *)calloc(nb, sizeof(uint16));
++		byte *opaque = (byte *)calloc((nb + 7) / 8, 1);
++		if (!count || !opaque)
++			error("initializeBackgroundLayer: out of memory");
++		for (int row = 0; row < p.h; row++) {
++			GwRow r2(parallax, row, p.w);
++			const byte *run;
++			int x0, n;
++			uint16 *c = count + (row / BLOCKHEIGHT) * _xBlocks[_layer];
++			while (r2.next(run, x0, n))
++				for (int q = 0; q < n && x0 + q < p.w; q++)
++					if (run[q])
++						c[(x0 + q) / BLOCKWIDTH]++;
++		}
++		for (int b = 0; b < nb; b++) {
++			int bw = MIN<int>(BLOCKWIDTH, p.w - (b % _xBlocks[_layer]) * BLOCKWIDTH);
++			int bh = MIN<int>(BLOCKHEIGHT, p.h - (b / _xBlocks[_layer]) * BLOCKHEIGHT);
++			if (count[b] == bw * bh)
++				opaque[b >> 3] |= 1 << (b & 7);
++		}
++		free(count);
++		free(_gwOpaque[_layer]);
++		_gwOpaque[_layer] = opaque;
++		_layer++;
++		return RD_OK;
++	}
++#endif
+ 	_blockSurfaces[_layer] = (BlockSurface **)calloc(_xBlocks[_layer] * _yBlocks[_layer], sizeof(BlockSurface *));
+ 	if (!_blockSurfaces[_layer])
+ 		return RDERR_OUTOFMEMORY;
+@@ -842,6 +999,12 @@ void Screen::closeBackgroundLayer() {
+ 	if (Sword2Engine::isPsx())
+ 		flushPsxScrCache();
+ 
++#ifdef GW_SWORD2_SLIM
++	for (int i = 0; i < MAXLAYERS; i++) {
++		free(_gwOpaque[i]);
++		_gwOpaque[i] = nullptr;
++	}
++#endif
+ 	for (int i = 0; i < MAXLAYERS; i++) {
+ 		if (_blockSurfaces[i]) {
+ 			for (int j = 0; j < _xBlocks[i] * _yBlocks[i]; j++)
 diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
 index a290e756b33..7de1e6103d6 100644
 --- a/engines/sword2/resman.cpp
@@ -17455,6 +17710,274 @@ index b12fb2b74fa..554c6090d45 100644
  };
  
  struct ResourceFile {
+diff --git a/engines/sword2/screen.cpp b/engines/sword2/screen.cpp
+index 22d36f1675f..473fa2fbead 100644
+--- a/engines/sword2/screen.cpp
++++ b/engines/sword2/screen.cpp
+@@ -42,6 +42,10 @@
+ #include "sword2/screen.h"
+ #include "sword2/sound.h"
+ 
++#ifdef GW_SWORD2_SLIM
++void gwAdoptWhole(const byte *p, uint32 size);   // src/gw_system.cpp
++#endif
++
+ namespace Sword2 {
+ 
+ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+@@ -62,9 +66,17 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+ 	if (!_dirtyGrid)
+ 		error("Could not initialize dirty grid");
+ 
++#ifdef GW_SWORD2_SLIM
++	_buffer = (byte *)calloc(GW_W, GW_H);
++	if (!_buffer)
++		error("Could not initialize display");
++	gwAdoptWhole(_buffer, GW_W * GW_H);
++	memset(_gwOpaque, 0, sizeof(_gwOpaque));
++#else
+ 	_buffer = (byte *)malloc(width * height);
+ 	if (!_buffer)
+ 		error("Could not initialize display");
++#endif
+ 
+ 	for (int i = 0; i < ARRAYSIZE(_blockSurfaces); i++)
+ 		_blockSurfaces[i] = nullptr;
+@@ -109,6 +121,9 @@ Screen::Screen(Sword2Engine *vm, int16 width, int16 height) {
+ 
+ Screen::~Screen() {
+ 	flushPsxScrCache();
++#ifdef GW_SWORD2_SLIM
++	gwAdoptWhole(nullptr, 0);
++#endif
+ 	free(_buffer);
+ 	free(_dirtyGrid);
+ 	closeBackgroundLayer();
+@@ -204,6 +219,12 @@ void Screen::updateDisplay(bool redrawScene) {
+ 		// than optimal, but at least we can try to be intelligent
+ 		// about updating the screen afterwards.
+ 
++#ifdef GW_SWORD2_SLIM
++		// (the buffer is the backend's screen: nothing to copy)
++		if (1) {
++			_needFullRedraw = false;
++		} else
++#endif
+ 		if (_needFullRedraw) {
+ 			// Update the entire screen. This is necessary when
+ 			// scrolling, fading, etc.
+@@ -257,7 +278,11 @@ void Screen::updateDisplay(bool redrawScene) {
+  */
+ 
+ void Screen::clearScene() {
++#ifdef GW_SWORD2_SLIM
++	memset(_buffer + (MENUDEEP / 2) * GW_W, 0, GW_W * (RENDERDEEP / 2));
++#else
+ 	memset(_buffer + MENUDEEP * _screenWide, 0, _screenWide * RENDERDEEP);
++#endif
+ 	_needFullRedraw = true;
+ }
+ 
+diff --git a/engines/sword2/screen.h b/engines/sword2/screen.h
+index 01480b95479..bc889b20fac 100644
+--- a/engines/sword2/screen.h
++++ b/engines/sword2/screen.h
+@@ -50,6 +50,14 @@
+ #define SCALE_MAXHEIGHT  512
+ 
+ // Dirty grid cell size
++#ifdef GW_SWORD2_SLIM
++// Game & Watch: the game is 640x480 and the panel 320x240. Everything is drawn straight at
++// half size -- the pixels at even coordinates of the game's screen, as the panel would pick
++// them anyway -- into a buffer of that size (75 KB, not 300), which is the backend's screen too.
++#define GW_W             (640 / 2)
++#define GW_H             (480 / 2)
++#endif
++
+ #define CELLWIDE         10
+ #define CELLDEEP         20
+ 
+@@ -341,6 +349,17 @@ private:
+ 	uint16 _yScale[SCALE_MAXHEIGHT];
+ 
+ 	void blitBlockSurface(BlockSurface *s, Common::Rect *r, Common::Rect *clipRect);
++#ifdef GW_SWORD2_SLIM
++	// a layer is drawn from its rows where they lie in the resource (the flash), not from
++	// 64x64 surfaces made of it: one bit per block instead, set when the block is opaque
++	// (its pixels of colour 0 are drawn, as the original's memcpy() of such a block did)
++	byte *_gwOpaque[MAXLAYERS];
++public:
++	void gwBlit(int x, int y, const byte *src, int pitch, int w, int h, bool transparent);
++	void gwFill(int x, int y, int w, int h, byte color);
++private:
++	void gwDecompressRLE256Half(byte *dst, const byte *src, int w, int h);
++#endif
+ 
+ 	uint16 _layer;
+ 
+diff --git a/engines/sword2/scroll.cpp b/engines/sword2/scroll.cpp
+index 4732388d491..f1401b3f8ae 100644
+--- a/engines/sword2/scroll.cpp
++++ b/engines/sword2/scroll.cpp
+@@ -41,6 +41,12 @@ namespace Sword2 {
+  */
+ 
+ void Screen::setScrollTarget(int16 sx, int16 sy) {
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the half-size view shows the room's pixels at even coordinates; scrolled
++	// by an odd amount it would show the other half of them (the whole picture shimmering)
++	sx &= ~1;
++	sy &= ~1;
++#endif
+ 	_scrollXTarget = sx;
+ 	_scrollYTarget = sy;
+ }
+diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
+index d830e5f9a86..701ca8690e0 100644
+--- a/engines/sword2/sprite.cpp
++++ b/engines/sword2/sprite.cpp
+@@ -435,6 +435,10 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
+ 	if (rd.width() <= 0 || rd.height() <= 0)
+ 		return;
+ 
++#ifdef GW_SWORD2_SLIM
++	gwBlit(rd.left, rd.top, surface + rs.top * s->w + rs.left, s->w, rd.width(), rd.height(), true);
++	return;
++#endif
+ 	src = surface + rs.top * s->w + rs.left;
+ 	dst = _buffer + _screenWide * rd.top + rd.left;
+ 
+@@ -715,7 +719,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 
+ 		// We cannot use good scaling for PSX version, as we are missing
+ 		// some required data.
++#ifdef GW_SWORD2_SLIM
++		if (0)                                   // (it reads the screen behind, at full size)
++#else
+ 		if (_renderCaps & RDBLTFX_EDGEBLEND && !Sword2Engine::isPsx())
++#endif
+ 			scaleImageGood(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h, _buffer, rd.left, rd.top);
+ 		else
+ 			scaleImageFast(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h);
+@@ -751,6 +759,25 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 		}
+ 
+ 		src = sprite + rs.top * srcPitch + rs.left;
++#ifdef GW_SWORD2_SLIM
++		// (the mask is kept at half size; only the pixels that are drawn)
++		{
++			int mw = (_locationWide + 1) / 2;
++			for (i = (rd.top & 1); i < rs.height(); i += 2) {
++				byte *sp = src + i * srcPitch;
++				const byte *lm = _lightMask + ((rd.top + i + _scrollY - MENUDEEP) >> 1) * mw;
++				for (j = (rd.left & 1); j < rs.width(); j += 2) {
++					byte m = lm[(rd.left + j + _scrollX) >> 1];
++					if (sp[j] && m) {
++						uint8 r = ((32 - m) * _palette[sp[j] * 3 + 0]) >> 5;
++						uint8 g = ((32 - m) * _palette[sp[j] * 3 + 1]) >> 5;
++						uint8 b = ((32 - m) * _palette[sp[j] * 3 + 2]) >> 5;
++						sp[j] = quickMatch(r, g, b);
++					}
++				}
++			}
++		}
++#else
+ 		lightMap = _lightMask + (rd.top + _scrollY - MENUDEEP) * _locationWide + rd.left + _scrollX;
+ 
+ 		for (i = 0; i < rs.height(); i++) {
+@@ -765,6 +792,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 			src += srcPitch;
+ 			lightMap += _locationWide;
+ 		}
++#endif
+ 	}
+ 
+ 	// -----------------------------------------------------------------
+@@ -774,6 +802,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 	src = sprite + rs.top * srcPitch + rs.left;
+ 	dst = _buffer + _screenWide * rd.top + rd.left;
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the pixels at even coordinates of the screen, into the half-size buffer
++	if (1) {
++		uint8 n = s->blend >> 8;
++		int j0 = rd.left & 1;
++		for (i = rd.top & 1; i < rs.height(); i += 2) {
++			const byte *sp = src + i * srcPitch;
++			byte *d = _buffer + ((rd.top + i) >> 1) * GW_W + ((rd.left + j0) >> 1);
++			if (s->type & RDSPR_BLEND) {
++				for (j = j0; j < rs.width(); j += 2, d++) {
++					if (sp[j]) {
++						uint8 r = (_palette[sp[j] * 3 + 0] * n + _palette[*d * 3 + 0] * (8 - n)) >> 3;
++						uint8 g = (_palette[sp[j] * 3 + 1] * n + _palette[*d * 3 + 1] * (8 - n)) >> 3;
++						uint8 b = (_palette[sp[j] * 3 + 2] * n + _palette[*d * 3 + 2] * (8 - n)) >> 3;
++						*d = quickMatch(r, g, b);
++					}
++				}
++			} else if (s->type & RDSPR_TRANS) {
++				for (j = j0; j < rs.width(); j += 2, d++)
++					if (sp[j])
++						*d = sp[j];
++			} else {
++				for (j = j0; j < rs.width(); j += 2, d++)
++					*d = sp[j];
++			}
++		}
++	} else
++#endif
+ 	if (s->type & RDSPR_BLEND) {
+ 		// The original code had two different blending cases. One for
+ 		// s->blend & 0x01 and one for s->blend & 0x02. However, the
+@@ -843,6 +899,32 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+ 	return RD_OK;
+ }
+ 
++#ifdef GW_SWORD2_SLIM
++// decompressRLE256() of a w x h image, keeping its pixels at even coordinates only
++void Screen::gwDecompressRLE256Half(byte *dst, const byte *src, int w, int h) {
++	int x = 0, y = 0, hw = (w + 1) / 2;
++	while (y < h) {
++		for (int raw = 0; raw < 2 && y < h; raw++) {
++			int n = *src++;
++			if (!n)
++				continue;
++			byte flat = raw ? 0 : *src++;
++			for (int k = 0; k < n && y < h; k++) {
++				byte c = raw ? src[k] : flat;
++				if (!((x | y) & 1))
++					dst[(y >> 1) * hw + (x >> 1)] = c;
++				if (++x == w) {
++					x = 0;
++					y++;
++				}
++			}
++			if (raw)
++				src += n;
++		}
++	}
++}
++#endif
++
+ /**
+  * Opens the light masking sprite for a room.
+  */
+@@ -856,6 +938,16 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+ 	if (_lightMask)
+ 		return RDERR_NOTCLOSED;
+ 
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: at half size, like the view (a quarter of the room's area: 487 KB -> 122)
++	_lightMask = (byte *)calloc((s->w + 1) / 2, (s->h + 1) / 2);
++	if (!_lightMask)
++		return RDERR_OUTOFMEMORY;
++	if (s->data == nullptr)
++		return RDERR_NOTOPEN;
++	gwDecompressRLE256Half(_lightMask, s->data, s->w, s->h);
++	return RD_OK;
++#endif
+ 	_lightMask = (byte *)malloc(s->w * s->h);
+ 	if (!_lightMask)
+ 		return RDERR_OUTOFMEMORY;
 diff --git a/engines/touche/graphics.cpp b/engines/touche/graphics.cpp
 index 5a6652ef826..967847a0d35 100644
 --- a/engines/touche/graphics.cpp

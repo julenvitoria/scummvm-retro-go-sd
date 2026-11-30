@@ -658,7 +658,7 @@ public:
 			dropScreen();
 			_screen.w = w; _screen.h = h;
 #else
-		_sh = w > 320 && ConfMan.get("engineid").equalsIgnoreCase("sword1") ? 1 : 0;
+		_sh = w > 320 && (ConfMan.get("engineid").equalsIgnoreCase("sword1") || ConfMan.get("engineid").equalsIgnoreCase("sword2")) ? 1 : 0;
 		if (_screen.w != (int)(w >> _sh) || _screen.h != (int)(h >> _sh)) {
 			dropScreen();
 			_screen.create(w >> _sh, h >> _sh, Graphics::PixelFormat::createFormatCLUT8());
