@@ -968,6 +968,44 @@ static void ui_clut(void)
    made is closed and deleted (wr_drop_all) and the core goes back to the menu; the next launch
    makes it again from the start (a half-made one is never taken: each is checked by its header or
    a mark written last). */
+/* Broken Sword II prepares several files in a row at its first start (the common part, the
+   characters, the zone): each bar says which and how many there are ("Preparando 2/3:
+   protagonistas"), where three bars with the same words looked like the same one starting over */
+static char g_prep_label[40];
+static bool g_bs, g_bs2;                 /* (a Broken Sword, the second: far below) */
+static int g_prep_k, g_prep_n;
+static const gw_i18n_entry_t i18n_prep_word[] = {
+	{ "en", "Preparing" }, { "es", "Preparando" }, { "fr", "Preparation" }, { "de", "Vorbereiten" },
+	{ "it", "Preparazione" }, { "pt", "A preparar" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_prep_general[] = { { "en", "general" }, { "es", "general" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_prep_players[] = {
+	{ "en", "characters" }, { "es", "protagonistas" }, { "fr", "personnages" }, { "de", "Figuren" },
+	{ "it", "personaggi" }, { "pt", "personagens" }, GW_I18N_END };
+static void prep_label(const char *name)
+{
+	static const struct { const char *file, *en, *es; } zone[] = {
+		{ "paris", "Paris", "Paris" }, { "docks", "Marseille", "Marsella" }, { "warehous", "warehouse", "almacen" },
+		{ "quaramon", "Quaramonte", "Quaramonte" }, { "carib1", "Caribbean 1", "Caribe 1" },
+		{ "carib2", "Caribbean 2", "Caribe 2" }, { "carib3", "Caribbean 3", "Caribe 3" }, { "jungle", "jungle", "selva" },
+		{ "pyramid1", "pyramid 1", "piramide 1" }, { "pyramid2", "pyramid 2", "piramide 2" } };
+	const char *b = strrchr(name, '/');
+	b = b ? b + 1 : name;
+	size_t n = strlen(b) > 4 ? strlen(b) - 4 : strlen(b);
+	const char *what = NULL;
+	if (n == 7 && !strncasecmp(b, "general", 7)) what = gw_i18n(i18n_prep_general);
+	else if (n == 7 && !strncasecmp(b, "players", 7)) what = gw_i18n(i18n_prep_players);
+	else {
+		const char *lang = gw_firmware_abi()->i18n_lang_code();
+		for (unsigned i = 0; i < sizeof zone / sizeof zone[0]; i++)
+			if (strlen(zone[i].file) == n && !strncasecmp(b, zone[i].file, n))
+				what = lang && !strncmp(lang, "es", 2) ? zone[i].es : zone[i].en;
+	}
+	g_prep_k++;
+	if (g_prep_n < g_prep_k) g_prep_n = g_prep_k;
+	if (what) snprintf(g_prep_label, sizeof g_prep_label, "%s %d/%d: %s", gw_i18n(i18n_prep_word), g_prep_k, g_prep_n, what);
+	else g_prep_label[0] = 0;
+}
+
 static void prepare_cancelled(void)
 {
 	logf_("ScummVM: preparing the game cancelled (B): back to the menu (made again next time)\n");
@@ -983,7 +1021,7 @@ static void prepare_bar(int pct)
 	bool go;
 	if (!first && lcd_is_swap_pending()) go = !odroid_overlay_progress_poll_cancel();
 	else {
-		go = odroid_overlay_draw_progress_bar_cancellable(gw_i18n(i18n_preparing), (uint8_t)(first ? 0 : pct));
+		go = odroid_overlay_draw_progress_bar_cancellable(g_prep_label[0] ? g_prep_label : gw_i18n(i18n_preparing), (uint8_t)(first ? 0 : pct));
 		lcd_swap();
 	}
 	if (!go) prepare_cancelled();
@@ -1043,8 +1081,11 @@ static void cache_pack(const char *name, uint32_t size)
 	}
 	if (!valid) {
 		logf_("ScummVM: making %s.gwpack (the resources but the sounds, for the flash)\n", name);
+		if (g_bs2) prep_label(name);
 		pack_progress(0);
-		if (!svm_pack_build(src, size, dst, pack_progress)) {
+		int built = svm_pack_build(src, size, dst, pack_progress);
+		g_prep_label[0] = 0;
+		if (!built) {
 			bar_end(true);
 			logf_("ScummVM: could not make %s.gwpack: its resources are read from the SD card\n", name);
 			return;
@@ -1380,6 +1421,20 @@ static void cache_sword1(void)
 	char order[BS_MAX_ZONES][12];
 	int listed, n = bs_zone_order(order, &listed);
 	(void)n;
+	if (g_bs2) {
+		/* how many packs this start has to make (for the bars: prep_label) */
+		g_prep_k = g_prep_n = 0;
+		for (int i = -1; i < (int)bs_nfixed; i++) {
+			if (i < 0) snprintf(rel, sizeof rel, "%s%s.clu", g_bs_dir, order[0]);
+			else snprintf(rel, sizeof rel, "%s%s", g_bs_dir, bs_fixed[i]);
+			snprintf(path, sizeof path, "%s/%s", g_game, rel);
+			plat_stat_t st = plat_stat(path);
+			size_t l = strlen(rel);
+			if (!st.exists || st.size <= SVM_SWORD2_PACKED || l < 4 || strcasecmp(rel + l - 4, ".clu")) continue;
+			snprintf(path, sizeof path, "%s/%s.gwpack", g_game, rel);
+			if (!plat_stat(path).exists) g_prep_n++;
+		}
+	}
 	/* The zone needed last goes in before anything else, then the common part, then the
 	   other zones the game has needed, most recent first -- never one it has not: those
 	   only took the room of the ones it had (Paris 2, 23 MB, found no room clear of the
