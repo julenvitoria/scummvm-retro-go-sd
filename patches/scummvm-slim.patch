@@ -18125,17 +18125,20 @@ index a290e756b33..4b4d9758d52 100644
  	}
  }
 diff --git a/engines/sword2/resman.h b/engines/sword2/resman.h
-index b12fb2b74fa..125fd245e56 100644
+index b12fb2b74fa..0d45af5dc42 100644
 --- a/engines/sword2/resman.h
 +++ b/engines/sword2/resman.h
-@@ -28,19 +28,48 @@ namespace Common {
+@@ -28,19 +28,51 @@ namespace Common {
  class File;
  }
  
 +#ifdef GW_SWORD2_SLIM
-+// Game & Watch: closed resources kept in memory in case they are opened again -- the ones in
-+// the flash cost nothing and are not counted, so this is for scripts and the like only
-+#define MAX_MEM_CACHE (64 * 1024)
++// Game & Watch: closed resources kept in memory -- the ones in the flash cost nothing and are
++// not counted, so this is the objects, their scripts and the texts. Not "in case they are
++// opened again": an object's state is in its resource, and the engine goes on using a pointer
++// after closing it (see closeResource), so the oldest go only when this much is held (the
++// original's 8 MB never filled; at 64 KB a room's own objects were dropped while in use).
++#define MAX_MEM_CACHE (192 * 1024)
 +#else
  #define MAX_MEM_CACHE (8 * 1024 * 1024) // we keep up to 8 megs of resource data files in memory
 +#endif
@@ -18177,7 +18180,7 @@ index b12fb2b74fa..125fd245e56 100644
  
  struct ResourceFile {
  	char fileName[20];
-@@ -84,6 +113,11 @@ public:
+@@ -84,6 +116,11 @@ public:
  	Resource *getResList() { return _resList; }
  
  	byte *openResource(uint32 res, bool dump = false);
