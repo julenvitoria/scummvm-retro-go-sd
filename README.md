@@ -123,7 +123,8 @@ Open a section:
    Games copied to the flash by an older version of this core are copied once more (their
    data files are now stored decrypted, see "How it is made").
 
-   A game that is in the flash is marked in Retro-Go's game list, as with the other systems.
+   A game that is in the flash is marked in Retro-Go's game list, as with the other systems
+   (firmware 2.0.0-rc1 or later; an older one runs the games the same and shows no marks).
    The mark is the game's `.scummvm` file, which the core also copies to the flash (the list
    only looks for the file it shows). It is put there when the game is started: a game
    copied before this version gets its mark the first time it is opened. Editing the
@@ -634,7 +635,8 @@ Abre una sección:
    más (sus ficheros de datos ahora se guardan descifrados, ver "Cómo está hecho").
 
    Un juego que está en la flash sale marcado en la lista de juegos de Retro-Go, como en
-   los demás sistemas. La marca es el fichero `.scummvm` del juego, que el core copia
+   los demás sistemas (firmware 2.0.0-rc1 o posterior; con uno anterior los juegos van
+   igual y no se ve ninguna marca). La marca es el fichero `.scummvm` del juego, que el core copia
    también a la flash (la lista solo busca el fichero que muestra). Se pone al arrancar el
    juego: uno copiado antes de esta versión recibe su marca la primera vez que se abre.
    Editar el fichero `.scummvm` puede quitar la marca hasta que el juego se vuelva a abrir
