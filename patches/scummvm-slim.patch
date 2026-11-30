@@ -17450,6 +17450,31 @@ index 9c057a22e86..e73bf5cca3b 100644
  class MoviePlayer {
  public:
  	MoviePlayer(Sword2Engine *vm, OSystem *system, Video::VideoDecoder *decoder, DecoderType decoderType);
+diff --git a/engines/sword2/controls.cpp b/engines/sword2/controls.cpp
+index 84ff6a81810..25684211c8f 100644
+--- a/engines/sword2/controls.cpp
++++ b/engines/sword2/controls.cpp
+@@ -1400,6 +1400,20 @@ void SaveRestoreDialog::setResult(int result) {
+ 			return;
+ 
+ 		if (_mode == kSaveDialog) {
++#ifdef GW_SWORD2_SLIM
++			// Game & Watch: a name can be typed with the on-screen keyboard (GAME); left
++			// empty, it becomes the date and time, as in the other games
++			if (_editPos <= _firstPos) {
++				TimeDate t;
++				_vm->_system->getTimeAndDate(t);
++				Common::String name = Common::String::format("%02d/%02d %02d:%02d", t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min);
++				_editPos = _firstPos;
++				for (uint i = 0; i < name.size() && _editPos < SAVE_DESCRIPTION_LEN - 2; i++)
++					_editBuffer[_editPos++] = name[i];
++				_editBuffer[_editPos] = '_';
++				_editBuffer[_editPos + 1] = 0;
++			}
++#endif
+ 			if (_editPos <= _firstPos)
+ 				return;
+ 		}
 diff --git a/engines/sword2/function.cpp b/engines/sword2/function.cpp
 index 43de1af952a..312adb7421f 100644
 --- a/engines/sword2/function.cpp
