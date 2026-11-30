@@ -362,7 +362,9 @@ const uint8_t *plat_map_file(const char *path, uint32_t *size, uint8_t *key)
 	/* as on the console: bigger than its flash cache takes stays on the "card" (FT.LA1: its
 	   resource pack is mapped instead, plat_map_pack) */
 	plat_stat_t st0 = plat_stat(path);
-	if (!getenv("GW_MAP_ALL") && st0.size > (24u << 20)) return NULL;
+	/* (Broken Sword II's clusters, up to 40 MB, go in whole: platform_core.c, cache_rel) */
+	int clu = strlen(path) > 4 && !strcasecmp(path + strlen(path) - 4, ".clu");
+	if (!getenv("GW_MAP_ALL") && st0.size > (clu ? (44u << 20) : (24u << 20))) return NULL;
 	/* GW_BS_ONLY=paris1,maps,...: Broken Sword's .clu files not listed are "not in the flash",
 	   as on a console whose flash holds those zones only (platform_core.c, cache_sword1) */
 	if (getenv("GW_BS_ONLY") && strlen(path) > 4 && !strcasecmp(path + strlen(path) - 4, ".clu")) {

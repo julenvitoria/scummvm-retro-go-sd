@@ -1206,7 +1206,9 @@ static void cache_rel(const char *name, uint32_t size)
 	g_files++;
 	if (g_sci) return;                       /* (cache_game) */
 	/* bigger than this stays on the SD card (a talkie's speech file is ~200 MB, the flash 64) */
-	if (size > MAX_CACHED_FILE) {
+	/* (Broken Sword II's clusters are up to 40 MB, and the game cannot do without the one of
+	   the part being played: cache_sword1 has already weighed them against the flash) */
+	if (size > (g_bs ? (44u << 20) : MAX_CACHED_FILE)) {
 		logf_("ScummVM: %s (%lu KB) is read from the SD card\n", name, (unsigned long)(size / 1024));
 		cache_pack(name, size);
 		return;
