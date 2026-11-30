@@ -969,14 +969,14 @@ static void ui_clut(void)
    makes it again from the start (a half-made one is never taken: each is checked by its header or
    a mark written last). */
 /* Broken Sword II prepares several files in a row at its first start (the common part, the
-   characters, the zone): each bar says which and how many there are ("Preparando 2/3:
-   protagonistas"), where three bars with the same words looked like the same one starting over */
+   characters, the zone): each bar says which and how many there are ("2/3:
+   protagonistas (solo 1 vez)"), where three bars with the same words looked like the same one starting over */
 static char g_prep_label[40];
 static bool g_bs, g_bs2;                 /* (a Broken Sword, the second: far below) */
 static int g_prep_k, g_prep_n;
 static const gw_i18n_entry_t i18n_prep_word[] = {
-	{ "en", "Preparing" }, { "es", "Preparando" }, { "fr", "Preparation" }, { "de", "Vorbereiten" },
-	{ "it", "Preparazione" }, { "pt", "A preparar" }, GW_I18N_END };
+	{ "en", "(first time)" }, { "es", "(solo 1 vez)" }, { "fr", "(1re fois)" }, { "de", "(nur 1. Mal)" },
+	{ "it", "(1a volta)" }, { "pt", "(so 1 vez)" }, GW_I18N_END };
 static const gw_i18n_entry_t i18n_prep_general[] = { { "en", "general" }, { "es", "general" }, GW_I18N_END };
 static const gw_i18n_entry_t i18n_prep_players[] = {
 	{ "en", "characters" }, { "es", "protagonistas" }, { "fr", "personnages" }, { "de", "Figuren" },
@@ -1002,7 +1002,7 @@ static void prep_label(const char *name)
 	}
 	g_prep_k++;
 	if (g_prep_n < g_prep_k) g_prep_n = g_prep_k;
-	if (what) snprintf(g_prep_label, sizeof g_prep_label, "%s %d/%d: %s", gw_i18n(i18n_prep_word), g_prep_k, g_prep_n, what);
+	if (what) snprintf(g_prep_label, sizeof g_prep_label, "%d/%d: %s %s", g_prep_k, g_prep_n, what, gw_i18n(i18n_prep_word));
 	else g_prep_label[0] = 0;
 }
 
