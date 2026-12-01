@@ -18387,10 +18387,18 @@ index b12fb2b74fa..4f2e859875c 100644
  
  	bool checkValid(uint32 res);
 diff --git a/engines/sword2/saveload.cpp b/engines/sword2/saveload.cpp
-index 390fa777645..755dc2ae726 100644
+index 390fa777645..68b877f02e0 100644
 --- a/engines/sword2/saveload.cpp
 +++ b/engines/sword2/saveload.cpp
-@@ -123,6 +123,32 @@ uint32 Sword2Engine::saveGame(uint16 slotNo, const byte *desc) {
+@@ -33,6 +33,7 @@
+ 
+ #include "common/memstream.h"
+ #include "common/savefile.h"
++#include "graphics/surface.h"
+ #include "common/textconsole.h"
+ 
+ #include "sword2/sword2.h"
+@@ -123,6 +124,39 @@ uint32 Sword2Engine::saveGame(uint16 slotNo, const byte *desc) {
  	return errorCode;
  }
  
@@ -18416,6 +18424,13 @@ index 390fa777645..755dc2ae726 100644
 +		saveGame(98, (const byte *)"Game & Watch");
 +		screenInfo->background_layer_id = was;
 +	}
++	// (the notice comes with its own palette: over a black screen, not over the room's picture
++	//  in the wrong colours)
++	Graphics::Surface *scr = _system->lockScreen();
++	if (scr)
++		scr->fillRect(Common::Rect(scr->w, scr->h), 0);
++	_system->unlockScreen();
++	_system->updateScreen();
 +	gw_sword2_zone(name);
 +}
 +#endif
@@ -18423,7 +18438,7 @@ index 390fa777645..755dc2ae726 100644
  uint32 Sword2Engine::saveData(uint16 slotNo, byte *buffer, uint32 bufferSize) {
  	Common::String saveFileName = getSaveStateName(slotNo);
  
-@@ -255,6 +281,17 @@ uint32 Sword2Engine::restoreFromBuffer(byte *buffer, uint32 size) {
+@@ -255,6 +289,17 @@ uint32 Sword2Engine::restoreFromBuffer(byte *buffer, uint32 size) {
  
  	uint32 screenId = readS.readUint32LE();
  	uint32 runListId = readS.readUint32LE();
