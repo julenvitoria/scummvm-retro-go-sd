@@ -15169,7 +15169,7 @@ index 8b0b8ce28a6..035f5626b89 100644
  
  	static uint32 giveScriptVar(uint32 s);
 diff --git a/engines/sword1/animation.cpp b/engines/sword1/animation.cpp
-index 6dd77a271ff..d8d5ef56ea5 100644
+index 6dd77a271ff..63ce3d793b9 100644
 --- a/engines/sword1/animation.cpp
 +++ b/engines/sword1/animation.cpp
 @@ -20,6 +20,9 @@
@@ -15182,7 +15182,7 @@ index 6dd77a271ff..d8d5ef56ea5 100644
  #include "common/events.h"
  #include "common/keyboard.h"
  #include "common/textconsole.h"
-@@ -520,6 +523,195 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -520,6 +523,243 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -15196,7 +15196,25 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +	return Common::File::exists(Common::Path(Common::String::format("%s.gwv", sequenceList[id])));
 +}
 +
-+extern "C" uint32 gw_audio_latency_ms(void) __attribute__((weak));   // src/platform_*.c
++extern "C" int gw_audio_pending_samples(void) __attribute__((weak));   // src/platform_*.c
++// A film's sound on its way to the mixer, counted: what the mixer has taken, less what the
++// platform still holds unplayed (gw_audio_pending_samples), is what has been heard -- and the
++// film's clock. The picture follows it: the delay between handing a sample over and hearing it
++// is not always the same (measured 0.26 s in one recording of the console; a quarter to half a
++// second more on the first start after the game was copied to the flash), and a picture timed
++// by the clock from a fixed delay was right in one case and late or early in the others.
++class GwFilmSound : public Audio::AudioStream {
++public:
++	Audio::QueuingAudioStream *_q;
++	uint32 _read = 0;
++	GwFilmSound(Audio::QueuingAudioStream *q) : _q(q) {}
++	~GwFilmSound() override { delete _q; }
++	int readBuffer(int16 *b, const int n) override { int r = _q->readBuffer(b, n); _read += r; return r; }
++	bool isStereo() const override { return _q->isStereo(); }
++	int getRate() const override { return _q->getRate(); }
++	bool endOfData() const override { return _q->endOfData(); }
++	bool endOfStream() const override { return _q->endOfStream(); }
++};
 +bool gwPlayFilm(SwordEngine *vm, OSystem *sys, uint32 id) {
 +	Common::File f;
 +	if (!f.open(Common::Path(Common::String::format("%s.gwv", sequenceList[id]))))
@@ -15206,12 +15224,8 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +		return false;
 +	const int w = READ_LE_UINT16(head + 4), h = READ_LE_UINT16(head + 6), frames = READ_LE_UINT16(head + 8);
 +	const uint32 us = READ_LE_UINT32(head + 12), rate = READ_LE_UINT32(head + 16);
-+	// The sound is heard later than it is handed over (the console keeps its ring of samples
-+	// full ahead of the speaker: 0.23 s). So the film's sound is read ahead of its picture,
-+	// through a second handle on the film, and the picture starts that much later -- as in
-+	// Broken Sword II (engines/sword2/animation.cpp), where it was measured in recordings.
-+	const uint32 lat = gw_audio_latency_ms ? gw_audio_latency_ms() : 0;
-+	const int ahead = us ? (int)((lat * 1000 + us - 1) / us) : 0;
++	// (the film's sound is read ahead of its picture, through a second handle on the film:
++	//  the picture follows what has been heard of it -- GwFilmSound)
 +	Common::File fa;
 +	if (rate && !fa.open(Common::Path(Common::String::format("%s.gwv", sequenceList[id]))))
 +		return false;
@@ -15220,8 +15234,15 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +
 +	Audio::QueuingAudioStream *audio = rate ? Audio::makeQueuingAudioStream(rate, false) : nullptr;
 +	Audio::SoundHandle handle;
++	GwFilmSound *counted = audio ? new GwFilmSound(audio) : nullptr;
 +	if (audio)
-+		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, audio);
++		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, counted);
++	const uint32 outRate = sys->getMixer()->getOutputRate();
++	// (what the platform holds unplayed, in the film's samples; and of the film, what has been heard, in microseconds)
++	auto pendingNow = [&]() -> int64 {
++		return (gw_audio_pending_samples && outRate) ? (int64)gw_audio_pending_samples() * rate / outRate : 0;
++	};
++	auto heardUs = [&]() -> int64 { return ((int64)counted->_read - pendingNow()) * 1000000 / rate; };
 +
 +	{
 +		Graphics::Surface *s = sys->lockScreen();
@@ -15291,8 +15312,35 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +				fa.skip(len - used);
 +		}
 +	};
-+	soundTo(ahead + 2);
-+	const uint32 start = sys->getMillis() + lat;
++	// (the sound queued: 0.4 s beyond what the mixer has taken, whatever the picture is at --
++	//  asked for while a frame waits for its time too, so the queue is never left empty)
++	auto feed = [&]() {
++		if (counted)
++			soundTo((int)(((uint64)counted->_read * 1000000 / rate + 400000) / us) + 1);
++	};
++	feed();
++	// the film's clock: its sound as heard; the system's when it has none, or when its sound
++	// has not moved for a second (muted by the platform, say)
++	uint32 start = sys->getMillis();
++	bool wall = !counted;
++	int64 lastHeard = -1000000000;
++	uint32 lastMove = start;
++	auto timeFor = [&](int frame, int64 slackUs) -> bool {      // has frame's time (plus slack) come?
++		const uint32 now = sys->getMillis();
++		if (!wall) {
++			const int64 hd = heardUs();
++			if (hd != lastHeard) {
++				lastHeard = hd;
++				lastMove = now;
++			} else if (now - lastMove > 1000) {
++				wall = true;
++				start = now - (uint32)((uint64)frame * us / 1000);
++			}
++			if (!wall)
++				return hd >= (int64)frame * us + slackUs;
++		}
++		return (int64)(now - start) * 1000 >= (int64)frame * us + slackUs;
++	};
 +	bool skipped = false, broken = false;
 +	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
 +		left = f.readUint32LE();
@@ -15312,7 +15360,7 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +		const uint n = READ_LE_UINT16(nb);
 +		if (!copyOut(nullptr, n * 2))          // (its sound: queued already, soundTo)
 +			break;
-+		soundTo(k + ahead + 2);
++		feed();
 +
 +		// the picture's changes, into the screen (the film centred in it)
 +		Graphics::Surface *s = sys->lockScreen();
@@ -15352,7 +15400,6 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +
 +		// shown when its time comes; a frame already late is not shown (the next one is)
 +		// (the frame is ready, and shown at its own time: not when it has been read)
-+		const uint32 due = start + (uint32)((uint64)k * us / 1000);
 +		for (;;) {                               // (once at least: the buttons, and the sound's pump)
 +			Common::Event e;
 +			while (sys->getEventManager()->pollEvent(e)) {
@@ -15360,11 +15407,12 @@ index 6dd77a271ff..d8d5ef56ea5 100644
 +				    e.type == Common::EVENT_RBUTTONDOWN || e.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START)
 +					skipped = true;
 +			}
-+			if (skipped || sys->getMillis() >= due)
++			if (skipped || timeFor(k, 0))
 +				break;
++			feed();
 +			sys->delayMillis(5);
 +		}
-+		if (!skipped && sys->getMillis() < due + us / 1000)
++		if (!skipped && !timeFor(k + 1, 0))          // (a frame already a frame late is not shown: the next one is)
 +			sys->updateScreen();
 +	}
 +	if (audio) {
@@ -17291,7 +17339,7 @@ index 5cc7d430465..8b8ea11dbfb 100644
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
 diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
-index a7319a02862..641fcc8f90c 100644
+index a7319a02862..d630e9adb4f 100644
 --- a/engines/sword2/animation.cpp
 +++ b/engines/sword2/animation.cpp
 @@ -22,6 +22,11 @@
@@ -17306,7 +17354,7 @@ index a7319a02862..641fcc8f90c 100644
  #include "common/mutex.h"
  #include "common/system.h"
  #include "common/textconsole.h"
-@@ -414,6 +419,296 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -414,6 +419,345 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -17316,7 +17364,25 @@ index a7319a02862..641fcc8f90c 100644
 +// (engines/sword1/animation.cpp): read from the card a frame at a time, straight into the
 +// screen. The voices are not in the film: each line of the sequence's text list is spoken from
 +// the speech cluster when its frame comes, as the original player does.
-+extern "C" uint32 gw_audio_latency_ms(void) __attribute__((weak));   // src/platform_*.c
++extern "C" int gw_audio_pending_samples(void) __attribute__((weak));   // src/platform_*.c
++// A film's sound on its way to the mixer, counted: what the mixer has taken, less what the
++// platform still holds unplayed (gw_audio_pending_samples), is what has been heard -- and the
++// film's clock. The picture follows it: the delay between handing a sample over and hearing it
++// is not always the same (measured 0.26 s in one recording of the console; a quarter to half a
++// second more on the first start after the game was copied to the flash), and a picture timed
++// by the clock from a fixed delay was right in one case and late or early in the others.
++class GwFilmSound : public Audio::AudioStream {
++public:
++	Audio::QueuingAudioStream *_q;
++	uint32 _read = 0;
++	GwFilmSound(Audio::QueuingAudioStream *q) : _q(q) {}
++	~GwFilmSound() override { delete _q; }
++	int readBuffer(int16 *b, const int n) override { int r = _q->readBuffer(b, n); _read += r; return r; }
++	bool isStereo() const override { return _q->isStereo(); }
++	int getRate() const override { return _q->getRate(); }
++	bool endOfData() const override { return _q->endOfData(); }
++	bool endOfStream() const override { return _q->endOfStream(); }
++};
 +bool gwPlayFilm(Sword2Engine *vm, OSystem *sys, const char *name, MovieText *texts, uint32 numTexts, uint32 leadIn, uint32 leadOut) {
 +	Common::File f;
 +	if (!f.open(Common::Path(Common::String::format("%s.gwv", name))))
@@ -17326,13 +17392,8 @@ index a7319a02862..641fcc8f90c 100644
 +		return false;
 +	const int w = READ_LE_UINT16(head + 4), h = READ_LE_UINT16(head + 6), frames = READ_LE_UINT16(head + 8);
 +	const uint32 us = READ_LE_UINT32(head + 12), rate = READ_LE_UINT32(head + 16);
-+	// The sound is heard later than it is handed over: the console's ring of samples is kept
-+	// full ahead of its speaker (~0.25 s, measured against the picture in a recording of the
-+	// console). So the film's sound is read ahead of its picture, through a second handle on
-+	// the film, and the picture starts that much later; a line's voice starts that much before
-+	// its frame.
-+	const uint32 lat = gw_audio_latency_ms ? gw_audio_latency_ms() : 0;
-+	const int ahead = us ? (int)((lat * 1000 + us - 1) / us) : 0;       // frames, rounded up
++	// (the film's sound is read ahead of its picture, through a second handle on the film:
++	//  the picture follows what has been heard of it -- GwFilmSound)
 +	Common::File fa;
 +	if (rate && !fa.open(Common::Path(Common::String::format("%s.gwv", name))))
 +		return false;
@@ -17341,8 +17402,15 @@ index a7319a02862..641fcc8f90c 100644
 +
 +	Audio::QueuingAudioStream *audio = rate ? Audio::makeQueuingAudioStream(rate, false) : nullptr;
 +	Audio::SoundHandle handle;
++	GwFilmSound *counted = audio ? new GwFilmSound(audio) : nullptr;
 +	if (audio)
-+		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, audio);
++		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, counted);
++	const uint32 outRate = sys->getMixer()->getOutputRate();
++	// (what the platform holds unplayed, in the film's samples; and of the film, what has been heard, in microseconds)
++	auto pendingNow = [&]() -> int64 {
++		return (gw_audio_pending_samples && outRate) ? (int64)gw_audio_pending_samples() * rate / outRate : 0;
++	};
++	auto heardUs = [&]() -> int64 { return ((int64)counted->_read - pendingNow()) * 1000000 / rate; };
 +	if (leadIn)
 +		vm->_sound->playMovieSound(leadIn, kLeadInSound);
 +	const int leadOutFrame = frames > 60 ? frames - 60 : frames;
@@ -17442,8 +17510,35 @@ index a7319a02862..641fcc8f90c 100644
 +				fa.skip(len - used);
 +		}
 +	};
-+	soundTo(ahead + 2);
-+	const uint32 start = sys->getMillis() + lat;
++	// (the sound queued: 0.4 s beyond what the mixer has taken, whatever the picture is at --
++	//  asked for while a frame waits for its time too, so the queue is never left empty)
++	auto feed = [&]() {
++		if (counted)
++			soundTo((int)(((uint64)counted->_read * 1000000 / rate + 400000) / us) + 1);
++	};
++	feed();
++	// the film's clock: its sound as heard; the system's when it has none, or when its sound
++	// has not moved for a second (muted by the platform, say)
++	uint32 start = sys->getMillis();
++	bool wall = !counted;
++	int64 lastHeard = -1000000000;
++	uint32 lastMove = start;
++	auto timeFor = [&](int frame, int64 slackUs) -> bool {      // has frame's time (plus slack) come?
++		const uint32 now = sys->getMillis();
++		if (!wall) {
++			const int64 hd = heardUs();
++			if (hd != lastHeard) {
++				lastHeard = hd;
++				lastMove = now;
++			} else if (now - lastMove > 1000) {
++				wall = true;
++				start = now - (uint32)((uint64)frame * us / 1000);
++			}
++			if (!wall)
++				return hd >= (int64)frame * us + slackUs;
++		}
++		return (int64)(now - start) * 1000 >= (int64)frame * us + slackUs;
++	};
 +	bool skipped = false, broken = false;
 +	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
 +		// the sequence's lines, spoken at their frames
@@ -17453,9 +17548,11 @@ index a7319a02862..641fcc8f90c 100644
 +			sys->unlockScreen();
 +			curText++;
 +		}
-+		soundTo(k + ahead + 2);
-+		// (the voice of the line that comes next, ahead of its frame; the line itself at its frame)
++		feed();
++		// (the voice of the line that comes next, ahead of its frame by what a sound takes to
++		//  be heard; the line itself at its frame)
 +		{
++			const int ahead = us ? (int)((pendingNow() * 1000000 / rate + us - 1) / us) : 0;
 +			const uint32 nt = curText < numTexts && texts[curText]._played ? curText + 1 : curText;
 +			if (nt < numTexts && !texts[nt]._played && !spoken(nt) && k + ahead >= (int)texts[nt]._startFrame)
 +				speak(nt);
@@ -17572,7 +17669,6 @@ index a7319a02862..641fcc8f90c 100644
 +		// (the frame is ready, and it is shown at its time: reading it from the card takes a
 +		//  good part of a frame's time, and showing it as soon as it was read left the picture
 +		//  that much behind its sound)
-+		const uint32 due = start + (uint32)((uint64)k * us / 1000);
 +		for (;;) {                               // (once at least: the buttons, and the sound's pump)
 +			Common::Event e;
 +			while (sys->getEventManager()->pollEvent(e)) {
@@ -17580,11 +17676,12 @@ index a7319a02862..641fcc8f90c 100644
 +				    e.type == Common::EVENT_RBUTTONDOWN || e.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START)
 +					skipped = true;
 +			}
-+			if (skipped || sys->getMillis() >= due)
++			if (skipped || timeFor(k, 0))
 +				break;
++			feed();
 +			sys->delayMillis(5);
 +		}
-+		if (!skipped && sys->getMillis() < due + us / 1000)
++		if (!skipped && !timeFor(k + 1, 0))          // (a frame already a frame late is not shown: the next one is)
 +			sys->updateScreen();
 +	}
 +	closeText(nullptr);

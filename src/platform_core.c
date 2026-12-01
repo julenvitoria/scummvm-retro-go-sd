@@ -414,6 +414,9 @@ void plat_set_pump(void (*fn)(void)) { g_pump = fn; }
 uint32_t plat_audio_rate(void) { return AUDIO_RATE; }
 /* the ring, full ahead of the speaker (0.19 s), the two halves of the firmware's buffer and
    the panel: 0.26 s measured, sound against picture, in a recording of the console */
+/* what has been handed over and not been heard yet, in samples: what the ring holds, and the
+   firmware's two halves after it (and the panel, a frame behind) -- GwFilmSound */
+int gw_audio_pending_samples(void) { return (int)((uint16_t)(g_head - g_tail) & (RING_SAMPLES - 1)) + 2 * (AUDIO_RATE / 60); }
 uint32_t gw_audio_latency_ms(void) { return 230; }
 int plat_audio_free(void) { return RING_SAMPLES - 1 - ((uint16_t)(g_head - g_tail) & (RING_SAMPLES - 1)); }
 void plat_audio_write(const int16_t *s, int n)
