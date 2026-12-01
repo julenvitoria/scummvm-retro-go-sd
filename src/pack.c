@@ -125,6 +125,7 @@ static void *rif_open(const char *clu)
 	static const char *const names[] = { "SWORDRES.RIF", "swordres.rif", "Swordres.rif" };
 	for (int i = 0; i < 3; i++) {
 		snprintf(p, sizeof p, "%.*s%s", (int)(b - clu), clu, names[i]);
+		if (!plat_stat(p).exists) continue;      /* (asked first: a failed open goes to the log) */
 		void *f = plat_fopen(p, "rb");
 		if (f) return f;
 	}
