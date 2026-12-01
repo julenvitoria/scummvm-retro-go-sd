@@ -19310,10 +19310,26 @@ index d830e5f9a86..6dbb3684c8c 100644
  		return RDERR_NOTOPEN;
  
 diff --git a/engines/sword2/sword2.cpp b/engines/sword2/sword2.cpp
-index 39d8a2d7c20..11199f95cb6 100644
+index 39d8a2d7c20..9b47f06b6c8 100644
 --- a/engines/sword2/sword2.cpp
 +++ b/engines/sword2/sword2.cpp
-@@ -232,7 +232,12 @@ Common::Error Sword2Engine::run() {
+@@ -105,7 +105,15 @@ Sword2Engine::~Sword2Engine() {
+ }
+ 
+ void Sword2Engine::registerDefaultSettings() {
++#ifdef GW_SWORD2_SLIM
++	// Game & Watch: the panel's choices are not kept from one start to the next (the game is
++	// found again at each start), so they start as they are wanted here: the names of the
++	// things under the pointer shown, and the most detail
++	ConfMan.registerDefault("gfx_details", 3);
++	ConfMan.registerDefault("object_labels", true);
++#else
+ 	ConfMan.registerDefault("gfx_details", 2);
++#endif
+ 	ConfMan.registerDefault("reverse_stereo", false);
+ }
+ 
+@@ -232,7 +240,12 @@ Common::Error Sword2Engine::run() {
  		_logic->writeVar(DEMO, 0);
  
  	if (_saveSlot != -1) {
