@@ -1369,6 +1369,7 @@ static bool bs_detect(void)
 	bs_zones = bs2_zones; bs_nzones = sizeof bs2_zones / sizeof bs2_zones[0];
 	g_bs_zones_file = SAVE_DIR "/sword2_zones.txt";
 	g_bs_zone_save = SAVE_DIR "/sword2_zone.sav";
+	svm_pack_piece = 3u << 20;
 	return g_bs = true;
 }
 
@@ -1415,6 +1416,7 @@ static int bs_zone_order(char order[][12], int *listed)
 }
 
 static bool bs_zone_save_pending(void);
+static void bs_fixed_noroom(const char *file, const char *zone);
 static void cache_sword1(void)
 {
 	/* what the flash keeps for the game: all of it but the firmware's own reserve and this
@@ -1461,7 +1463,14 @@ static void cache_sword1(void)
 		plat_stat_t st = plat_stat(path);
 		if (!st.exists) continue;
 		used += st.size;
+		int had = g_mapped + g_packs;
 		cache_rel(rel, st.size);
+		/* (Broken Sword II cannot do without its common clusters in the flash: its players'
+		   pictures, 185 KB each, read into memory instead, stopped it for lack of memory) */
+		size_t l = strlen(rel);
+		if (g_bs2 && st.size > SVM_SWORD2_PACKED && l > 4 && !strcasecmp(rel + l - 4, ".clu") && g_mapped + g_packs == had) {
+			bs_fixed_noroom(bs_fixed[i], order[0]);
+		}
 	}
 	for (int i = 1; i < listed; i++) {
 		snprintf(rel, sizeof rel, "%s%s.clu", g_bs_dir, order[i]);
@@ -1517,6 +1526,15 @@ static const gw_i18n_entry_t i18n_bs_full4[] = {
 	{ "it", "(serve una flash da 64 MB)." }, { "pt", "(e precisa flash de 64 MB)." }, GW_I18N_END };
 
 static void message4(const char *a, const char *b, const char *c, const char *d);
+static void bs_fixed_noroom(const char *file, const char *zone)
+{
+	logf_("ScummVM: Broken Sword II: no room in the flash for %s with %s: the game cannot go on\n", file, zone);
+	log_save();
+	message4(gw_i18n(i18n_bs_full1), gw_i18n(i18n_bs_full2), gw_i18n(i18n_bs_full3), gw_i18n(i18n_bs_full4));
+	odroid_system_switch_app(0);
+	for (;;) {}
+}
+
 void gw_sword1_zone(const char *cluster)
 {
 	if (g_bs_noroom[0] && !strcasecmp(g_bs_noroom, cluster)) {

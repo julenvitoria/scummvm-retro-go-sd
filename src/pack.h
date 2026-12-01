@@ -39,7 +39,12 @@ const pack_entry_t *svm_pack_find(const pack_head_t *h, uint32_t pos, uint32_t n
    starts[0] = 0 (the header and the table are in the first piece); returns the number of
    pieces (0: the table could not be read, or more than cap pieces). f: the pack, open. */
 #define SVM_PACK_PIECE (8u << 20)
-#define SVM_PACK_MAX_PIECES 12
+#define SVM_PACK_MAX_PIECES 16
+/* (the size in use: SVM_PACK_PIECE, but Broken Sword II's 3 MB -- a piece that does not fit
+   before the end of the flash, or before a file in use, goes after it and leaves that room
+   unused, up to a piece's size each time; with 8 MB pieces the last zone (36.7 MB) and the
+   common part (16.3 MB) did not fit a 64 MB flash, 3 MB short) */
+extern uint32_t svm_pack_piece;
 int svm_pack_split(void *f, const pack_head_t *h, uint32_t *starts, int cap);
 /* where offset off of the pack is in memory (plat_map_pack()'s pack: platform_*.c) */
 const void *plat_pack_ptr(const pack_head_t *h, uint32_t off);

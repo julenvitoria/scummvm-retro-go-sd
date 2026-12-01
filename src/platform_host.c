@@ -569,7 +569,7 @@ const void *plat_map_pack(const char *path)
 	if (!f) return NULL;
 	int n;
 	if (getenv("GW_PACK_WHOLE")) { n = 1; packs[slot].start[0] = 0; }
-	else n = svm_pack_split(f, &h, packs[slot].start, SVM_PACK_MAX_PIECES);
+	else { if (strstr(dst, ".clu.gwpack")) svm_pack_piece = 3u << 20; n = svm_pack_split(f, &h, packs[slot].start, SVM_PACK_MAX_PIECES); }
 	for (int k = 0; k < n; k++) {
 		uint32_t end = k + 1 < n ? packs[slot].start[k + 1] : h.total;
 		packs[slot].at[k] = map_piece(f, packs[slot].start[k], end - packs[slot].start[k]);
