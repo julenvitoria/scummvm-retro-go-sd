@@ -411,7 +411,9 @@ public:
 			uint32 got = buf ? plat_fread(buf, st.size, f) : 0;
 			plat_fclose(f);
 			if (got != st.size) { free(buf); return nullptr; }
-			if ((f = plat_fopen(zonePath().c_str(), "wb"))) plat_fclose(f);
+			// (Broken Sword II's is emptied once the game is going again -- gwZoneSaveUsed:
+			//  emptied as it was read, a start that then stopped lost the way in for good)
+			if (!name.equalsIgnoreCase("sword2.098") && (f = plat_fopen(zonePath().c_str(), "wb"))) plat_fclose(f);
 			return new Common::MemoryReadStream(buf, st.size, DisposeAfterUse::YES);
 		}
 		if (!redirected(name)) return DefaultSaveFileManager::openForLoading(name);
@@ -440,6 +442,13 @@ public:
 };
 
 const char *GWSaveFileManager::g_zoneFile = "sword1_zone.sav";
+/* patches/scummvm-slim.patch (Sword2Engine::gameCycle): the game loaded from the save between
+   two zones has been going for a few seconds: that save is used up */
+void gwZoneSaveUsed() {
+	Common::String p = Common::String(plat_save_path()) + "/sword2_zone.sav";
+	void *f = plat_fopen(p.c_str(), "wb");
+	if (f) plat_fclose(f);
+}
 
 /* (weak: an engine image has only its own engine's -- Makefile, ENGINES) */
 extern "C" int gw_scumm_save(int slot) __attribute__((weak));       /* patches/scummvm-slim.patch (saveload.cpp) */

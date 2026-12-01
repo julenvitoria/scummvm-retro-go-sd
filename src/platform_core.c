@@ -1042,8 +1042,11 @@ static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h
                                  int k, uint32_t *done, uint32_t total)
 {
 	char key[96];
-	snprintf(key, sizeof key, "svm-pack|%s|%lx|%lx|%lx|%d", name, (unsigned long)h->src_size,
-	         (unsigned long)h->src_sum, (unsigned long)h->total, k);
+	/* (and where the piece starts and its size: pieces of another size -- the 8 MB ones of
+	   before -- were found under the same key, with another length, and so kept as files in
+	   use by the firmware while their 3 MB ones were written next to them: no room) */
+	snprintf(key, sizeof key, "svm-pack|%s|%lx|%lx|%lx|%d|%lx|%lx", name, (unsigned long)h->src_size,
+	         (unsigned long)h->src_sum, (unsigned long)h->total, k, (unsigned long)start, (unsigned long)len);
 	uint32_t got = 0;
 	const uint8_t *p = lookup_data_in_flash(key, &got);
 	if (p && got == len) { *done += len; return flash_seen(p); }

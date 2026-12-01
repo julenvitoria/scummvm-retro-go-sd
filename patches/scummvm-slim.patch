@@ -19313,10 +19313,22 @@ index d830e5f9a86..6dbb3684c8c 100644
  		return RDERR_NOTOPEN;
  
 diff --git a/engines/sword2/sword2.cpp b/engines/sword2/sword2.cpp
-index 39d8a2d7c20..9b47f06b6c8 100644
+index 39d8a2d7c20..6fc0096da76 100644
 --- a/engines/sword2/sword2.cpp
 +++ b/engines/sword2/sword2.cpp
-@@ -105,7 +105,15 @@ Sword2Engine::~Sword2Engine() {
+@@ -45,6 +45,11 @@
+ #include "sword2/screen.h"
+ #include "sword2/sound.h"
+ 
++#ifdef GW_SWORD2_SLIM
++void gwZoneSaveUsed();                    // src/gw_system.cpp
++static int g_gwZoneCycles = -1;           // cycles since the save between two zones was loaded
++#endif
++
+ namespace Sword2 {
+ 
+ Common::Platform Sword2Engine::_platform;
+@@ -105,7 +110,15 @@ Sword2Engine::~Sword2Engine() {
  }
  
  void Sword2Engine::registerDefaultSettings() {
@@ -19332,12 +19344,14 @@ index 39d8a2d7c20..9b47f06b6c8 100644
  	ConfMan.registerDefault("reverse_stereo", false);
  }
  
-@@ -232,7 +240,12 @@ Common::Error Sword2Engine::run() {
+@@ -232,7 +245,14 @@ Common::Error Sword2Engine::run() {
  		_logic->writeVar(DEMO, 0);
  
  	if (_saveSlot != -1) {
 +#ifdef GW_SWORD2_SLIM
-+		// (slot 98, the save between two zones, is emptied as it is read: not opened twice)
++		// (slot 98, the save between two zones: a file of its own, not looked for as the others)
++		if (_saveSlot == 98)
++			g_gwZoneCycles = 0;
 +		if (_saveSlot == 98 || saveExists(_saveSlot))
 +#else
  		if (saveExists(_saveSlot))
@@ -19345,6 +19359,21 @@ index 39d8a2d7c20..9b47f06b6c8 100644
  			restoreGame(_saveSlot);
  		else {
  			RestoreDialog dialog(this);
+@@ -489,6 +509,14 @@ void Sword2Engine::parseInputEvents() {
+ }
+ 
+ void Sword2Engine::gameCycle() {
++#ifdef GW_SWORD2_SLIM
++	// (that save is kept until the game has been going for some seconds: a start that stops
++	//  right after loading it finds it again at the next one)
++	if (g_gwZoneCycles >= 0 && ++g_gwZoneCycles == 60) {
++		g_gwZoneCycles = -1;
++		gwZoneSaveUsed();
++	}
++#endif
+ 	// Do one game cycle, that is run the logic session until a full loop
+ 	// has been performed.
+ 
 diff --git a/engines/sword2/sword2.h b/engines/sword2/sword2.h
 index 353ee5731de..601a7635523 100644
 --- a/engines/sword2/sword2.h
