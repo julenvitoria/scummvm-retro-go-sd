@@ -88,7 +88,12 @@ GWMappedStream *GWMappedStream::_open;
    the speech file, the video, a font, the log...). On the console the seventh fopen() failed:
    videos "not found", and a video read through the wrong stream. Here at most GW_CARD_OPEN
    are really open; the others are reopened (and seeked) when they are next read. */
+#if defined(__arm__) && defined(ENABLE_SWORD2)
+/* (Broken Sword II's own core: its music, a voice and the sounds played from the card at once) */
+#define GW_CARD_OPEN 4
+#else
 #define GW_CARD_OPEN 3
+#endif
 class GWCardFile {
 	Common::String _path;
 	static struct Slot { GWCardFile *owner; void *f; uint32 pos; uint32 stamp; } _slots[GW_CARD_OPEN];

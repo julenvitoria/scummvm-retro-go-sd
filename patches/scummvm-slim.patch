@@ -18145,18 +18145,19 @@ index 582aadd667a..c1e11583d8f 100644
  		if (_blockSurfaces[i]) {
  			for (int j = 0; j < _xBlocks[i] * _yBlocks[i]; j++)
 diff --git a/engines/sword2/resman.cpp b/engines/sword2/resman.cpp
-index a290e756b33..1a461fa7b35 100644
+index a290e756b33..8a214adcda8 100644
 --- a/engines/sword2/resman.cpp
 +++ b/engines/sword2/resman.cpp
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,8 @@
  
  
  #include "common/file.h"
++#include "common/bufferedstream.h"
 +#include "common/substream.h"
  #include "common/system.h"
  #include "common/textconsole.h"
  
-@@ -39,8 +40,17 @@
+@@ -39,8 +41,17 @@
  
  #define Debug_Printf _vm->_debugger->debugPrintf
  
@@ -18174,7 +18175,7 @@ index a290e756b33..1a461fa7b35 100644
  // Welcome to the easy resource manager - written in simple code for easy
  // maintenance
  //
-@@ -244,12 +254,19 @@ bool ResourceManager::init() {
+@@ -244,12 +255,19 @@ bool ResourceManager::init() {
  		debug(2, "filename of cluster %d: -%s (%d)", i, _resFiles[i].fileName, _resFiles[i].cd);
  
  	_resList = (Resource *)malloc(_totalResFiles * sizeof(Resource));
@@ -18194,7 +18195,7 @@ index a290e756b33..1a461fa7b35 100644
  	}
  
  	return true;
-@@ -311,6 +328,10 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -311,6 +329,10 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  		debug(6, "res len %d", len);
  
@@ -18205,7 +18206,7 @@ index a290e756b33..1a461fa7b35 100644
  		if (res == ENGLISH_SPEECH_FONT_ID && _vm->_isKorTrs) {
  			// Load Korean Font
  			uint32 korFontSize = 0;
-@@ -333,12 +354,40 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -333,12 +355,40 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  
  			len += korFontSize;
  		} else {
@@ -18246,7 +18247,7 @@ index a290e756b33..1a461fa7b35 100644
  		}
  
  		debug(3, "Loaded resource '%s' (%d) from '%s' on CD %d (%d)", fetchName(_resList[res].ptr), res, _resFiles[cluFileNum].fileName, getCD(), _resFiles[cluFileNum].cd);
-@@ -405,6 +454,13 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -405,6 +455,13 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  		file->close();
  		delete file;
  
@@ -18260,7 +18261,7 @@ index a290e756b33..1a461fa7b35 100644
  		_usedMem += len;
  		checkMemUsage();
  	} else if (_resList[res].refCount == 0)
-@@ -415,6 +471,43 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
+@@ -415,6 +472,47 @@ byte *ResourceManager::openResource(uint32 res, bool dump) {
  	return _resList[res].ptr;
  }
  
@@ -18281,7 +18282,11 @@ index a290e756b33..1a461fa7b35 100644
 +		delete file;
 +		return nullptr;
 +	}
-+	return new Common::SafeSeekableSubReadStream(file, pos + ResHeader::size(), pos + len, DisposeAfterUse::YES);
++	// (read 16 KB at a time: the card's files are open three or four at once, the others opened
++	//  again and sought at each read -- a door's rumble, the room's sound and the music, read
++	//  4 KB at a time each, opened the cluster a hundred times a second, and the game slowed)
++	return Common::wrapBufferedSeekableReadStream(
++	    new Common::SafeSeekableSubReadStream(file, pos + ResHeader::size(), pos + len, DisposeAfterUse::YES), 16384, DisposeAfterUse::YES);
 +}
 +
 +bool ResourceManager::gwClusterInFlash(uint32 res, char *name, int nameSize) {
@@ -18304,7 +18309,7 @@ index a290e756b33..1a461fa7b35 100644
  void ResourceManager::closeResource(uint32 res) {
  	assert(res < _totalResFiles);
  
-@@ -583,7 +676,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
+@@ -583,7 +681,12 @@ uint32 ResourceManager::fetchLen(uint32 res) {
  }
  
  void ResourceManager::checkMemUsage() {
@@ -18317,7 +18322,7 @@ index a290e756b33..1a461fa7b35 100644
  		// we're using up more memory than we wanted to. free some old stuff.
  		// Newly loaded objects are added to the start of the list,
  		// we start freeing from the end, to free the oldest items first
-@@ -594,6 +692,12 @@ void ResourceManager::checkMemUsage() {
+@@ -594,6 +697,12 @@ void ResourceManager::checkMemUsage() {
  
  			_vm->_memory->memFree(tmp->ptr);
  			tmp->ptr = nullptr;
@@ -18330,7 +18335,7 @@ index a290e756b33..1a461fa7b35 100644
  			_usedMem -= tmp->size;
  		} else {
  			warning("%d bytes of memory used, but cache list is empty", _usedMem);
-@@ -609,6 +713,12 @@ void ResourceManager::remove(int res) {
+@@ -609,6 +718,12 @@ void ResourceManager::remove(int res) {
  		_vm->_memory->memFree(_resList[res].ptr);
  		_resList[res].ptr = nullptr;
  		_resList[res].refCount = 0;
