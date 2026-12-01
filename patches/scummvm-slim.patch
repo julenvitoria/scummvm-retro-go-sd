@@ -17259,10 +17259,18 @@ index 3270dcdd379..cd8d43e7e3d 100644
  		0,						//total_layers  --- room 0 NOT USED
  		0,						//size_x			= width
 diff --git a/engines/sword1/sword1.cpp b/engines/sword1/sword1.cpp
-index 5e550016216..321c47f6984 100644
+index 5e550016216..916f1f6407e 100644
 --- a/engines/sword1/sword1.cpp
 +++ b/engines/sword1/sword1.cpp
-@@ -89,6 +89,14 @@ SwordEngine::~SwordEngine() {
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "graphics/surface.h"
+ #include "sword1/sword1.h"
+ 
+ #include "sword1/resman.h"
+@@ -89,6 +90,14 @@ SwordEngine::~SwordEngine() {
  Common::Error SwordEngine::init() {
  
  	initGraphics(640, 480);
@@ -17277,7 +17285,7 @@ index 5e550016216..321c47f6984 100644
  
  	checkCdFiles();
  
-@@ -680,7 +688,12 @@ Common::Error SwordEngine::go() {
+@@ -680,7 +689,12 @@ Common::Error SwordEngine::go() {
  		int saveSlot = ConfMan.getInt("save_slot");
  		// Savegames are numbered starting from 1 in the dialog window,
  		// but their filenames are numbered starting from 0.
@@ -17290,7 +17298,7 @@ index 5e550016216..321c47f6984 100644
  			_control->doRestore();
  			startedFromGMM = true;
  			_systemVars.controlPanelMode = CP_NORMAL;
-@@ -991,6 +1004,23 @@ void SwordEngine::askForCd() {
+@@ -991,6 +1005,30 @@ void SwordEngine::askForCd() {
  	}
  }
  
@@ -17307,6 +17315,13 @@ index 5e550016216..321c47f6984 100644
 +		return;
 +	_control->setSaveDescription(98, "Game & Watch");
 +	_control->saveGameToFile(98);
++	// (the notice comes with its own palette: over a black screen, not over the room -- or the
++	//  game's panel -- in the wrong colours)
++	Graphics::Surface *scr = _system->lockScreen();
++	if (scr)
++		scr->fillRect(Common::Rect(scr->w, scr->h), 0);
++	_system->unlockScreen();
++	_system->updateScreen();
 +	gw_sword1_zone(_resMan->gwLabel(id));
 +}
 +#endif
@@ -17314,7 +17329,7 @@ index 5e550016216..321c47f6984 100644
  uint8 SwordEngine::mainLoop() {
  	_keyPressed.reset();
  	_customType = kActionNone;
-@@ -1005,6 +1035,9 @@ uint8 SwordEngine::mainLoop() {
+@@ -1005,6 +1043,9 @@ uint8 SwordEngine::mainLoop() {
  
  		checkCd();
  
