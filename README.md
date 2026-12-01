@@ -67,6 +67,7 @@ its own in its notes.
 | Sołtys | CGE | ✅ | |
 | Lure of the Temptress | Lure | ✅ | |
 | Broken Sword: The Shadow of the Templars | Sword1 | ✅ | cutscenes once converted; see the notes |
+| Broken Sword II: The Smoking Mirror | Sword2 | ✅ | cutscenes once converted; see the notes |
 | Gobliiins | Gob | ✅ | no saving: the game uses level codes |
 | Ween: The Prophecy | Gob | ✅ | saves from its own menu, not from Retro-Go's |
 | Cruise for a Corpse | Cruise | ✅ | its menu keeps one game; more with Retro-Go's save states |
@@ -221,6 +222,36 @@ Good to know:
   *Start* begins the game from the beginning, *Restore* loads a save, *Quit* goes back to
   the menu. *Restart* in the in-game panel does the same.
 - The game is drawn at half size, as the screen shows it, so nothing is lost.
+
+**Broken Sword II: The Smoking Mirror** (PC CD)
+
+Installing it, step by step:
+
+1. The game comes on two CDs. Copy the `clusters` folders of **both** into one `clusters`
+   folder in the game's folder (the files they share are the same; `music1.clu`/`speech1.clu`
+   come from the first CD and `music2.clu`/`speech2.clu` from the second), and the `sword2`
+   folder of either. ScummVM recognises the game by `clusters/resource.tab`.
+2. *Optional, for the cutscenes.* As with the first game, the Smacker films are converted on
+   a PC, once (see step 3 of Broken Sword above for what to install and how to run
+   `smk2gwv.py`). The films are in the `smacks` folders of both CDs: put the `.gwv` files in
+   a `smacks` folder in the game's folder. All seventeen take about 106 MB. Without them
+   the cutscenes are just skipped.
+
+Good to know:
+
+- It works like the first game: the flash holds the common part and the **zone** you are
+  in (Paris, Marseilles, Quaramonte, the Caribbean, the jungle, the pyramid…), and when you
+  travel to another one the game **saves itself and goes back to the menu** with a notice;
+  start it again and that zone is copied, once, and you go on where you were.
+- The bars at the start say what is being copied and that it happens only once
+  (`1/3: Paris (only once)`). The first launch copies some 43 MB; the largest zone, the
+  inside of the pyramid, 53 MB with the common part.
+- **B** is the left mouse button (walk, use, talk) and **A** the right one (look).
+- The names of the things under the pointer are shown from the start. The choices of the
+  game's options panel are not kept from one start to the next.
+- Saving from the game's panel with an empty name saves it under the date and time; GAME
+  opens the on-screen keyboard to type one.
+- The game is drawn at half size, as the screen shows it, and its texts as in the first game.
 
 **Loom** (CD talkie)
 
@@ -392,12 +423,13 @@ these lines nothing changes: ScummVM picks what it finds in the folder.
 | Sołtys | `soltys` |
 | Lure of the Temptress | `lure` |
 | Broken Sword | `sword1` |
+| Broken Sword II | `sword2` |
 
 Every game's short name is in ScummVM's
 [compatibility list](https://www.scummvm.org/compatibility/), column "ScummVM ID", without
 the engine in front (`scumm:ft` → `game=ft`). The list covers every engine, not only
 LucasArts', but this core runs the games above for now: SCUMM (not The Dig nor The Curse of Monkey
-Island), Beneath a Steel Sky, Sołtys, Lure of the Temptress and Broken Sword.
+Island), Beneath a Steel Sky, Sołtys, Lure of the Temptress and Broken Sword (I and II).
 
 They do not fix an incomplete copy, nor the versions this core leaves out on purpose:
 Macintosh (its buffers are cut to save memory) and FM-Towns.
@@ -578,6 +610,7 @@ los ficheros con identificador nuevo. Cada versión publica los suyos en sus not
 | Sołtys | CGE | ✅ | |
 | Lure of the Temptress | Lure | ✅ | |
 | Broken Sword: La leyenda de los templarios | Sword1 | ✅ | vídeos una vez convertidos; mira las notas |
+| Broken Sword II: Las fuerzas del mal | Sword2 | ✅ | vídeos una vez convertidos; mira las notas |
 | Gobliiins | Gob | ✅ | no guarda partidas: el juego usa códigos de nivel |
 | Ween: The Prophecy | Gob | ✅ | se guarda desde su propio menú, no desde el de Retro-Go |
 | Cruise for a Corpse | Cruise | ✅ | su menú guarda una partida; más, con los save states de Retro-Go |
@@ -733,6 +766,38 @@ Conviene saber:
   partidas guardadas — *Start* empieza desde el principio, *Restore* carga una partida,
   *Quit* vuelve al menú. *Restart* en el panel del juego hace lo mismo.
 - El juego se dibuja a la mitad de tamaño, como lo muestra la pantalla, así que no se pierde nada.
+
+**Broken Sword II: Las fuerzas del mal** (PC CD)
+
+Instalarlo, paso a paso:
+
+1. El juego viene en dos CD. Copia las carpetas `clusters` de **los dos** en una sola carpeta
+   `clusters` dentro de la carpeta del juego (los archivos que comparten son iguales;
+   `music1.clu`/`speech1.clu` vienen del primer CD y `music2.clu`/`speech2.clu` del segundo),
+   y la carpeta `sword2` de cualquiera de ellos. ScummVM reconoce el juego por
+   `clusters/resource.tab`.
+2. *Opcional, para los vídeos.* Como en el primer juego, los vídeos Smacker se convierten en
+   un PC, una vez (mira el paso 3 de Broken Sword, más arriba, para lo que hay que instalar
+   y cómo ejecutar `smk2gwv.py`). Los vídeos están en las carpetas `smacks` de los dos CD:
+   pon los `.gwv` en una carpeta `smacks` dentro de la carpeta del juego. Los diecisiete
+   ocupan unos 106 MB. Sin ellos, los vídeos simplemente se saltan.
+
+Conviene saber:
+
+- Funciona como el primer juego: en la flash van la parte común y la **zona** en la que
+  estás (París, Marsella, Quaramonte, el Caribe, la jungla, la pirámide…), y al viajar a
+  otra el juego **se guarda solo y vuelve al menú** con un aviso; vuelve a entrar y se
+  copia esa zona, una vez, y sigues donde estabas.
+- Las barras del arranque dicen qué se está copiando y que solo pasa una vez
+  (`1/3: París (solo 1 vez)`). El primer arranque copia unos 43 MB; la zona más grande, el
+  interior de la pirámide, 53 MB con la parte común.
+- **B** es el botón izquierdo del ratón (andar, usar, hablar) y **A** el derecho (mirar).
+- Los nombres de las cosas bajo el puntero salen desde el principio. Las opciones del panel
+  del juego no se conservan de un arranque al siguiente.
+- Al guardar desde el panel del juego con el nombre vacío, se guarda con la fecha y la
+  hora; GAME abre el teclado en pantalla para escribir uno.
+- El juego se dibuja a la mitad de tamaño, como lo muestra la pantalla, y sus textos como
+  en el primer juego.
 
 **Loom** (CD con voces)
 
@@ -909,12 +974,13 @@ líneas no cambia nada: ScummVM elige lo que encuentra en la carpeta.
 | Sołtys | `soltys` |
 | Lure of the Temptress | `lure` |
 | Broken Sword | `sword1` |
+| Broken Sword II | `sword2` |
 
 El nombre corto de cada juego está en la
 [lista de compatibilidad](https://www.scummvm.org/compatibility/) de ScummVM, columna
 "ScummVM ID", sin el motor delante (`scumm:ft` → `game=ft`). La lista incluye todos los
 motores, no solo los de LucasArts, pero por ahora este core ejecuta los juegos de la
-tabla: SCUMM (The Dig y The Curse of Monkey Island no), Beneath a Steel Sky, Sołtys, Lure of the Temptress y Broken Sword.
+tabla: SCUMM (The Dig y The Curse of Monkey Island no), Beneath a Steel Sky, Sołtys, Lure of the Temptress y Broken Sword (I y II).
 
 No arreglan una copia incompleta ni las versiones que este core deja fuera a propósito:
 Macintosh (sus buffers están recortados para ahorrar memoria) y FM-Towns.

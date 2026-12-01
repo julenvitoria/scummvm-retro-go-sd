@@ -1035,6 +1035,9 @@ static void pack_progress(int pct) { prepare_bar(pct); }
 const char *plat_ui_lang(void) { return gw_firmware_abi()->i18n_lang_code(); }
 void plat_progress(int pct) { prepare_bar(pct); }
 
+/* what this start has in the flash of the game (KB): the files whole, the packs' pieces */
+static uint32_t g_flash_kb;
+
 /* piece k of the pack in the flash, by key (the firmware's blob store): put there from the
    card when it is not there yet. The key carries what the pack was made from, so a new pack
    (the game's files changed) does not find the old pieces. */
@@ -1123,6 +1126,7 @@ static void cache_pack(const char *name, uint32_t size)
 	strcpy(P->name, name);
 	P->head = (const pack_head_t *)P->at[0];
 	g_packs++;
+	g_flash_kb += P->head->total >> 10;
 	logf_("ScummVM: %s: %lu resources (%lu KB) in external flash, in %d pieces\n", name,
 	      (unsigned long)h.count, (unsigned long)(h.total / 1024), P->pieces);
 }
@@ -1296,6 +1300,7 @@ static void cache_rel(const char *name, uint32_t size)
 	g_map[g_mapped].data = p;
 	g_map[g_mapped].size = got;
 	g_mapped++;
+	g_flash_kb += got >> 10;
 	flash_seen(p);
 }
 
@@ -1485,8 +1490,10 @@ static void cache_sword1(void)
 		if (g_mapped + g_packs != had) used += st.size;
 		else logf_("ScummVM: Broken Sword: no room in the flash for %s\n", order[i]);  /* a smaller one may fit */
 	}
-	logf_("ScummVM: Broken Sword: %lu KB of clusters for the flash (of %lu; the flash: %lu MB)\n",
-	      (unsigned long)(used / 1024), (unsigned long)(budget / 1024), (unsigned long)(flash_bytes() >> 20));
+	/* (what is in the flash, not the clusters' sizes on the card: Broken Sword II's long sounds
+	   stay on the card, and the sizes' sum read as more than the budget with everything in) */
+	logf_("ScummVM: Broken Sword: %lu KB of the game in the flash (the flash: %lu MB)\n",
+	      (unsigned long)g_flash_kb, (unsigned long)(flash_bytes() >> 20));
 }
 
 /* patches/scummvm-slim.patch (SwordEngine::gwZoneCheck): the game saved itself (slot 98,
