@@ -15169,7 +15169,7 @@ index 8b0b8ce28a6..035f5626b89 100644
  
  	static uint32 giveScriptVar(uint32 s);
 diff --git a/engines/sword1/animation.cpp b/engines/sword1/animation.cpp
-index 6dd77a271ff..5a4412fb60a 100644
+index 6dd77a271ff..d8d5ef56ea5 100644
 --- a/engines/sword1/animation.cpp
 +++ b/engines/sword1/animation.cpp
 @@ -20,6 +20,9 @@
@@ -15182,7 +15182,7 @@ index 6dd77a271ff..5a4412fb60a 100644
  #include "common/events.h"
  #include "common/keyboard.h"
  #include "common/textconsole.h"
-@@ -520,6 +523,153 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -520,6 +523,195 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -15196,6 +15196,7 @@ index 6dd77a271ff..5a4412fb60a 100644
 +	return Common::File::exists(Common::Path(Common::String::format("%s.gwv", sequenceList[id])));
 +}
 +
++extern "C" uint32 gw_audio_latency_ms(void) __attribute__((weak));   // src/platform_*.c
 +bool gwPlayFilm(SwordEngine *vm, OSystem *sys, uint32 id) {
 +	Common::File f;
 +	if (!f.open(Common::Path(Common::String::format("%s.gwv", sequenceList[id]))))
@@ -15205,6 +15206,17 @@ index 6dd77a271ff..5a4412fb60a 100644
 +		return false;
 +	const int w = READ_LE_UINT16(head + 4), h = READ_LE_UINT16(head + 6), frames = READ_LE_UINT16(head + 8);
 +	const uint32 us = READ_LE_UINT32(head + 12), rate = READ_LE_UINT32(head + 16);
++	// The sound is heard later than it is handed over (the console keeps its ring of samples
++	// full ahead of the speaker: 0.23 s). So the film's sound is read ahead of its picture,
++	// through a second handle on the film, and the picture starts that much later -- as in
++	// Broken Sword II (engines/sword2/animation.cpp), where it was measured in recordings.
++	const uint32 lat = gw_audio_latency_ms ? gw_audio_latency_ms() : 0;
++	const int ahead = us ? (int)((lat * 1000 + us - 1) / us) : 0;
++	Common::File fa;
++	if (rate && !fa.open(Common::Path(Common::String::format("%s.gwv", sequenceList[id]))))
++		return false;
++	if (rate)
++		fa.seek(32);
 +
 +	Audio::QueuingAudioStream *audio = rate ? Audio::makeQueuingAudioStream(rate, false) : nullptr;
 +	Audio::SoundHandle handle;
@@ -15234,6 +15246,11 @@ index 6dd77a271ff..5a4412fb60a 100644
 +	auto byteAt = [&]() -> int { return more() ? win[at++] : -1; };
 +	auto copyOut = [&](byte *d, uint32 n) -> bool {
 +		while (n) {
++			if (!d && at >= got && left >= n) {     // (skipped on the card, not read)
++				f.skip(n);
++				left -= n;
++				return true;
++			}
 +			if (!more())
 +				return false;
 +			const uint32 k = MIN<uint32>(n, got - at);
@@ -15247,7 +15264,35 @@ index 6dd77a271ff..5a4412fb60a 100644
 +		return true;
 +	};
 +
-+	const uint32 start = sys->getMillis();
++	// (the sound of the frames up to `upTo`, queued: two frames more than the delay)
++	int soundAt = 0;
++	auto soundTo = [&](int upTo) {
++		for (; audio && soundAt < frames && soundAt < upTo; soundAt++) {
++			const uint32 len = fa.readUint32LE();
++			const int fl = fa.readByte();
++			if (fa.eos() || len < 3)
++				break;
++			uint32 used = 3;
++			if (fl & 1) {
++				fa.skip(768);
++				used += 768;
++			}
++			const uint n = fa.readUint16LE();
++			byte *pcm = n ? (byte *)malloc(n * 2) : nullptr;
++			if (pcm && fa.read(pcm, n * 2) == n * 2)
++				audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
++			else {
++				free(pcm);
++				if (n)
++					fa.skip(n * 2);
++			}
++			used += n * 2;
++			if (len > used)
++				fa.skip(len - used);
++		}
++	};
++	soundTo(ahead + 2);
++	const uint32 start = sys->getMillis() + lat;
 +	bool skipped = false, broken = false;
 +	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
 +		left = f.readUint32LE();
@@ -15265,13 +15310,9 @@ index 6dd77a271ff..5a4412fb60a 100644
 +		if (!copyOut(nb, 2))
 +			break;
 +		const uint n = READ_LE_UINT16(nb);
-+		byte *pcm = audio && n ? (byte *)malloc(n * 2) : nullptr;
-+		if (!copyOut(pcm, n * 2)) {
-+			free(pcm);
++		if (!copyOut(nullptr, n * 2))          // (its sound: queued already, soundTo)
 +			break;
-+		}
-+		if (pcm)
-+			audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
++		soundTo(k + ahead + 2);
 +
 +		// the picture's changes, into the screen (the film centred in it)
 +		Graphics::Surface *s = sys->lockScreen();
@@ -15310,20 +15351,21 @@ index 6dd77a271ff..5a4412fb60a 100644
 +		copyOut(nullptr, left + got - at);	// (anything after the picture)
 +
 +		// shown when its time comes; a frame already late is not shown (the next one is)
-+		const uint32 due = start + (uint32)((uint64)(k + 1) * us / 1000);
-+		if (sys->getMillis() < due + us / 1000)
-+			sys->updateScreen();
-+		while (sys->getMillis() < due) {
++		// (the frame is ready, and shown at its own time: not when it has been read)
++		const uint32 due = start + (uint32)((uint64)k * us / 1000);
++		for (;;) {                               // (once at least: the buttons, and the sound's pump)
 +			Common::Event e;
 +			while (sys->getEventManager()->pollEvent(e)) {
 +				if (e.type == Common::EVENT_KEYDOWN || e.type == Common::EVENT_LBUTTONDOWN ||
 +				    e.type == Common::EVENT_RBUTTONDOWN || e.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START)
 +					skipped = true;
 +			}
-+			if (skipped)
++			if (skipped || sys->getMillis() >= due)
 +				break;
 +			sys->delayMillis(5);
 +		}
++		if (!skipped && sys->getMillis() < due + us / 1000)
++			sys->updateScreen();
 +	}
 +	if (audio) {
 +		audio->finish();
