@@ -107,6 +107,7 @@ static uint32_t g_wav_samples;
 
 void plat_set_pump(void (*fn)(void)) { g_pump = fn; }
 uint32_t plat_audio_rate(void) { return getenv("GW_WAV") ? HOST_RATE : 0; }
+uint32_t gw_audio_latency_ms(void) { return 100; }   /* (plat_audio_free's buffer) */
 int plat_audio_free(void)
 {
 	/* what the console's DMA would have consumed by now, plus ~0.1 s of buffer */

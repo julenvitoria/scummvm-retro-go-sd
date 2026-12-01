@@ -17249,7 +17249,7 @@ index 5cc7d430465..8b8ea11dbfb 100644
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
 diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
-index a7319a02862..6e8e8869e2a 100644
+index a7319a02862..d7c2cbf6a54 100644
 --- a/engines/sword2/animation.cpp
 +++ b/engines/sword2/animation.cpp
 @@ -22,6 +22,11 @@
@@ -17264,7 +17264,7 @@ index a7319a02862..6e8e8869e2a 100644
  #include "common/mutex.h"
  #include "common/system.h"
  #include "common/textconsole.h"
-@@ -414,6 +419,231 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -414,6 +419,293 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -17274,6 +17274,7 @@ index a7319a02862..6e8e8869e2a 100644
 +// (engines/sword1/animation.cpp): read from the card a frame at a time, straight into the
 +// screen. The voices are not in the film: each line of the sequence's text list is spoken from
 +// the speech cluster when its frame comes, as the original player does.
++extern "C" uint32 gw_audio_latency_ms(void) __attribute__((weak));   // src/platform_*.c
 +bool gwPlayFilm(Sword2Engine *vm, OSystem *sys, const char *name, MovieText *texts, uint32 numTexts, uint32 leadIn, uint32 leadOut) {
 +	Common::File f;
 +	if (!f.open(Common::Path(Common::String::format("%s.gwv", name))))
@@ -17283,6 +17284,18 @@ index a7319a02862..6e8e8869e2a 100644
 +		return false;
 +	const int w = READ_LE_UINT16(head + 4), h = READ_LE_UINT16(head + 6), frames = READ_LE_UINT16(head + 8);
 +	const uint32 us = READ_LE_UINT32(head + 12), rate = READ_LE_UINT32(head + 16);
++	// The sound is heard later than it is handed over: the console's ring of samples is kept
++	// full ahead of its speaker (~0.25 s, measured against the picture in a recording of the
++	// console). So the film's sound is read ahead of its picture, through a second handle on
++	// the film, and the picture starts that much later; a line's voice starts that much before
++	// its frame.
++	const uint32 lat = gw_audio_latency_ms ? gw_audio_latency_ms() : 0;
++	const int ahead = us ? (int)((lat * 1000 + us - 1) / us) : 0;       // frames, rounded up
++	Common::File fa;
++	if (rate && !fa.open(Common::Path(Common::String::format("%s.gwv", name))))
++		return false;
++	if (rate)
++		fa.seek(32);
 +
 +	Audio::QueuingAudioStream *audio = rate ? Audio::makeQueuingAudioStream(rate, false) : nullptr;
 +	Audio::SoundHandle handle;
@@ -17328,6 +17341,11 @@ index a7319a02862..6e8e8869e2a 100644
 +	auto byteAt = [&]() -> int { return more() ? win[at++] : -1; };
 +	auto copyOut = [&](byte *d, uint32 n) -> bool {
 +		while (n) {
++			if (!d && at >= got && left >= n) {     // (skipped on the card, not read)
++				f.skip(n);
++				left -= n;
++				return true;
++			}
 +			if (!more())
 +				return false;
 +			const uint32 k = MIN<uint32>(n, got - at);
@@ -17341,7 +17359,49 @@ index a7319a02862..6e8e8869e2a 100644
 +		return true;
 +	};
 +
-+	const uint32 start = sys->getMillis();
++	// (a line's voice, once: `spokenUpTo` is the first line not spoken yet)
++	uint32 spokenUpTo = 0;
++	auto spoken = [&](uint32 i) { return i < spokenUpTo; };
++	auto speak = [&](uint32 i) {
++		spokenUpTo = i + 1;
++		MovieText *text = &texts[i];
++		const uint32 res = text->_textNumber / SIZE;
++		const byte *textData = vm->fetchTextLine(vm->_resman->openResource(res), text->_textNumber & 0xffff);
++		const uint16 id = READ_LE_UINT16(textData);
++		vm->_resman->closeResource(res);
++		if (id && !vm->_sound->isSpeechMute())
++			vm->_sound->playCompSpeech(id, 16, 0);
++	};
++	// (the sound of the frames up to `upTo`, queued: two frames more than the delay, so that a
++	//  frame that takes long to read does not leave the queue empty)
++	int soundAt = 0;
++	auto soundTo = [&](int upTo) {
++		for (; audio && soundAt < frames && soundAt < upTo; soundAt++) {
++			const uint32 len = fa.readUint32LE();
++			const int fl = fa.readByte();
++			if (fa.eos() || len < 3)
++				break;
++			uint32 used = 3;
++			if (fl & 1) {
++				fa.skip(768);
++				used += 768;
++			}
++			const uint n = fa.readUint16LE();
++			byte *pcm = n ? (byte *)malloc(n * 2) : nullptr;
++			if (pcm && fa.read(pcm, n * 2) == n * 2)
++				audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
++			else {
++				free(pcm);
++				if (n)
++					fa.skip(n * 2);
++			}
++			used += n * 2;
++			if (len > used)
++				fa.skip(len - used);
++		}
++	};
++	soundTo(ahead + 2);
++	const uint32 start = sys->getMillis() + lat;
 +	bool skipped = false, broken = false;
 +	for (int k = 0; k < frames && !skipped && !broken && !vm->shouldQuit(); k++) {
 +		// the sequence's lines, spoken at their frames
@@ -17350,6 +17410,13 @@ index a7319a02862..6e8e8869e2a 100644
 +			closeText(scr);
 +			sys->unlockScreen();
 +			curText++;
++		}
++		soundTo(k + ahead + 2);
++		// (the voice of the line that comes next, ahead of its frame; the line itself at its frame)
++		{
++			const uint32 nt = curText < numTexts && texts[curText]._played ? curText + 1 : curText;
++			if (nt < numTexts && !texts[nt]._played && !spoken(nt) && k + ahead >= (int)texts[nt]._startFrame)
++				speak(nt);
 +		}
 +		if (curText < numTexts && k >= texts[curText]._startFrame && !texts[curText]._played) {
 +			MovieText *text = &texts[curText];
@@ -17380,8 +17447,8 @@ index a7319a02862..6e8e8869e2a 100644
 +				sys->unlockScreen();
 +			}
 +			vm->_resman->closeResource(res);
-+			if (text->_speechId && !vm->_sound->isSpeechMute())
-+				vm->_sound->playCompSpeech(text->_speechId, 16, 0);
++			if (!spoken(curText))
++				speak(curText);
 +			text->_played = true;
 +		}
 +		if (leadOut && k == leadOutFrame)
@@ -17408,13 +17475,8 @@ index a7319a02862..6e8e8869e2a 100644
 +		if (!copyOut(nb, 2))
 +			break;
 +		const uint n = READ_LE_UINT16(nb);
-+		byte *pcm = audio && n ? (byte *)malloc(n * 2) : nullptr;
-+		if (!copyOut(pcm, n * 2)) {
-+			free(pcm);
++		if (!copyOut(nullptr, n * 2))          // (its sound: queued already, soundTo)
 +			break;
-+		}
-+		if (pcm)
-+			audio->queueBuffer(pcm, n * 2, DisposeAfterUse::YES, Audio::FLAG_16BITS | Audio::FLAG_LITTLE_ENDIAN);
 +
 +		Graphics::Surface *s = sys->lockScreen();
 +		if (under)
