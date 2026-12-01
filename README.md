@@ -244,7 +244,7 @@ Good to know:
   travel to another one the game **saves itself and goes back to the menu** with a notice;
   start it again and that zone is copied, once, and you go on where you were.
 - The bars at the start say what is being copied and that it happens only once
-  (`1/3: Paris (only once)`). The first launch copies some 43 MB; the largest zone, the
+  (`1/3: Paris (first time)`). The first launch copies some 43 MB; the largest zone, the
   inside of the pyramid, 53 MB with the common part.
 - **B** is the left mouse button (walk, use, talk) and **A** the right one (look).
 - The names of the things under the pointer are shown from the start. The choices of the
