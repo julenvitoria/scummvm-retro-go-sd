@@ -18623,7 +18623,7 @@ index 0b35dc227ad..a19d409f276 100644
  	int32 stopFx(int32 i);
  	int32 setFxIdVolumePan(int32 id, int vol, int pan = 255);
 diff --git a/engines/sword2/sprite.cpp b/engines/sword2/sprite.cpp
-index d830e5f9a86..8794c575fde 100644
+index d830e5f9a86..6dbb3684c8c 100644
 --- a/engines/sword2/sprite.cpp
 +++ b/engines/sword2/sprite.cpp
 @@ -24,6 +24,8 @@
@@ -18635,7 +18635,7 @@ index d830e5f9a86..8794c575fde 100644
  #include "sword2/defs.h"
  #include "sword2/screen.h"
  
-@@ -368,6 +370,111 @@ void Screen::recomposeCompPsxSprite(SpriteInfo *s) {
+@@ -368,6 +370,126 @@ void Screen::recomposeCompPsxSprite(SpriteInfo *s) {
   * @return RD_OK, or an error code
   */
  
@@ -18643,6 +18643,8 @@ index d830e5f9a86..8794c575fde 100644
 +// Game & Watch: a surface (the control panels' images and letters, 256 KB for a panel) is not
 +// a decoded copy but where its data is in the flash, decoded as it is drawn; a copy at half
 +// size (the pixels at even coordinates) only for an image that is not there.
++extern "C" void gw_wdog_kick(void) __attribute__((weak));   // src/platform_*.c
++
 +struct GwSurface {
 +	const byte *data;
 +	uint16 w, h;
@@ -18650,6 +18652,8 @@ index d830e5f9a86..8794c575fde 100644
 +};
 +
 +int32 Screen::createSurface(SpriteInfo *s, byte **sprite) {
++	if (gw_wdog_kick)
++		gw_wdog_kick();
 +	bool raw = (s->type & RDSPR_NOCOMPRESSION) != 0;
 +	bool own = !_vm->_memory->gwIsExt(s->data);
 +	int hw = (s->w + 1) / 2, hh = (s->h + 1) / 2;
@@ -18713,41 +18717,52 @@ index d830e5f9a86..8794c575fde 100644
 +		}
 +		return;
 +	}
-+	// RLE256, as decompressRLE256(): a flat run, then a raw run, and so on
++	// RLE256, as decompressRLE256(): a flat run, then a raw run, and so on -- a row's stretch of
++	// a run at a time: the rows above the clip rectangle cost nothing and the ones below it are
++	// not walked (a slider repaints its 27 rows of the 640x400 panel behind it: ten of those
++	// in a row, pixel by pixel, starved the console's watchdog on opening the options panel)
++	if (gw_wdog_kick)
++		gw_wdog_kick();
 +	const byte *src = g->data;
-+	int x = 0, y = 0;
++	int x = 0, y = 0, phase = 0;
 +	while (y < h) {
-+		for (int isRaw = 0; isRaw < 2 && y < h; isRaw++) {
-+			int n = *src++;
-+			if (!n)
-+				continue;
-+			byte flat = isRaw ? 0 : *src++;
-+			if (!isRaw && !flat) {               // (transparent: skipped whole)
-+				x += n;
-+				y += x / w;
-+				x %= w;
-+				continue;
-+			}
-+			for (int k = 0; k < n && y < h; k++) {
-+				byte c = isRaw ? src[k] : flat;
-+				int lx = x0 + x, ly = y0 + y;
-+				if (c && !((lx | ly) & 1) && lx >= clip.left && lx < clip.right && ly >= clip.top && ly < clip.bottom)
-+					_buffer[(ly >> 1) * GW_W + (lx >> 1)] = c;
-+				if (++x == w) {
-+					x = 0;
-+					y++;
++		const int n = *src;
++		const byte flat = phase ? 0 : src[1];
++		for (int k = 0; k < n && y < h;) {
++			const int t = MIN(n - k, w - x);
++			const int ly = y0 + y;
++			if (ly >= clip.bottom)
++				return;
++			if ((phase || flat) && !(ly & 1) && ly >= clip.top) {
++				int a2 = MAX<int>(x0 + x, clip.left), b2 = MIN<int>(x0 + x + t, clip.right);
++				a2 += a2 & 1;
++				byte *d = _buffer + (ly >> 1) * GW_W;
++				if (phase) {
++					const byte *q = src + 1 + k - (x0 + x);
++					for (int lx = a2; lx < b2; lx += 2)
++						if (q[lx])
++							d[lx >> 1] = q[lx];
++				} else {
++					for (int lx = a2; lx < b2; lx += 2)
++						d[lx >> 1] = flat;
 +				}
 +			}
-+			if (isRaw)
-+				src += n;
++			x += t;
++			k += t;
++			if (x == w) {
++				x = 0;
++				y++;
++			}
 +		}
++		src += !n ? 1 : phase ? 1 + n : 2;
++		phase ^= 1;
 +	}
 +}
 +#else
  int32 Screen::createSurface(SpriteInfo *s, byte **sprite) {
  	*sprite = (byte *)malloc(s->w * s->h);
  	if (!*sprite)
-@@ -435,6 +542,10 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
+@@ -435,6 +557,10 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
  	if (rd.width() <= 0 || rd.height() <= 0)
  		return;
  
@@ -18758,7 +18773,7 @@ index d830e5f9a86..8794c575fde 100644
  	src = surface + rs.top * s->w + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
-@@ -451,6 +562,7 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
+@@ -451,6 +577,7 @@ void Screen::drawSurface(SpriteInfo *s, byte *surface, Common::Rect *clipRect) {
  
  	updateRect(&rd);
  }
@@ -18766,7 +18781,7 @@ index d830e5f9a86..8794c575fde 100644
  
  /**
   * Destroys a surface.
-@@ -481,6 +593,151 @@ void Screen::deleteSurface(byte *surface) {
+@@ -481,6 +608,151 @@ void Screen::deleteSurface(byte *surface) {
  // FIXME: I'm sure this could be optimized. There's plenty of data copying and
  // mallocing here.
  
@@ -18918,7 +18933,7 @@ index d830e5f9a86..8794c575fde 100644
  int32 Screen::drawSprite(SpriteInfo *s) {
  	byte *src, *dst;
  	byte *sprite, *newSprite;
-@@ -490,6 +747,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -490,6 +762,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	bool freeSprite = false;
  	Common::Rect rd, rs;
  
@@ -18930,7 +18945,7 @@ index d830e5f9a86..8794c575fde 100644
  	// -----------------------------------------------------------------
  	// Decompression and mirroring
  	// -----------------------------------------------------------------
-@@ -715,7 +977,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -715,7 +992,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  
  		// We cannot use good scaling for PSX version, as we are missing
  		// some required data.
@@ -18942,7 +18957,7 @@ index d830e5f9a86..8794c575fde 100644
  			scaleImageGood(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h, _buffer, rd.left, rd.top);
  		else
  			scaleImageFast(newSprite, s->scaledWidth, s->scaledWidth, s->scaledHeight, sprite, s->w, s->w, s->h);
-@@ -736,7 +1002,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -736,7 +1017,11 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	// Light masking makes use of palette match table, so it's unavailable
  	// in PSX version.
  
@@ -18954,7 +18969,7 @@ index d830e5f9a86..8794c575fde 100644
  		byte *lightMap;
  
  		// Make sure that we never apply the shadow to the original
-@@ -751,6 +1021,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -751,6 +1036,33 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  		}
  
  		src = sprite + rs.top * srcPitch + rs.left;
@@ -18988,7 +19003,7 @@ index d830e5f9a86..8794c575fde 100644
  		lightMap = _lightMask + (rd.top + _scrollY - MENUDEEP) * _locationWide + rd.left + _scrollX;
  
  		for (i = 0; i < rs.height(); i++) {
-@@ -765,6 +1062,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -765,6 +1077,7 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  			src += srcPitch;
  			lightMap += _locationWide;
  		}
@@ -18996,7 +19011,7 @@ index d830e5f9a86..8794c575fde 100644
  	}
  
  	// -----------------------------------------------------------------
-@@ -774,6 +1072,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -774,6 +1087,34 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	src = sprite + rs.top * srcPitch + rs.left;
  	dst = _buffer + _screenWide * rd.top + rd.left;
  
@@ -19031,7 +19046,7 @@ index d830e5f9a86..8794c575fde 100644
  	if (s->type & RDSPR_BLEND) {
  		// The original code had two different blending cases. One for
  		// s->blend & 0x01 and one for s->blend & 0x02. However, the
-@@ -843,6 +1169,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
+@@ -843,6 +1184,72 @@ int32 Screen::drawSprite(SpriteInfo *s) {
  	return RD_OK;
  }
  
@@ -19104,7 +19119,7 @@ index d830e5f9a86..8794c575fde 100644
  /**
   * Opens the light masking sprite for a room.
   */
-@@ -856,6 +1248,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -856,6 +1263,48 @@ int32 Screen::openLightMask(SpriteInfo *s) {
  	if (_lightMask)
  		return RDERR_NOTCLOSED;
  
@@ -19153,7 +19168,7 @@ index d830e5f9a86..8794c575fde 100644
  	_lightMask = (byte *)malloc(s->w * s->h);
  	if (!_lightMask)
  		return RDERR_OUTOFMEMORY;
-@@ -874,6 +1308,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
+@@ -874,6 +1323,14 @@ int32 Screen::openLightMask(SpriteInfo *s) {
   */
  
  int32 Screen::closeLightMask() {
