@@ -17778,6 +17778,34 @@ index 399898c153b..cebf71e3da7 100644
  					if (_pocketStatus[menu][i] != MAXMENUANIMS) {
  						_vm->_screen->scaleImageFast(
  							dst, screenWide, r2.right - r2.left, r2.bottom - r2.top,
+diff --git a/engines/sword2/mouse.cpp b/engines/sword2/mouse.cpp
+index 3bf61ef1db9..29bfae30cb1 100644
+--- a/engines/sword2/mouse.cpp
++++ b/engines/sword2/mouse.cpp
+@@ -1148,7 +1148,23 @@ uint32 Mouse::checkMouseList() {
+ 			// If the mouse pointer is over this
+ 			// mouse-detection-box
+ 
++#ifdef GW_SWORD2_SLIM
++			// Game & Watch: a spot a few pixels wide (the label on the gallery's crate: 5 by 8)
++			// is two or three of the panel's, and the pointer steps over it: no spot is
++			// smaller than 16 by 16 here, grown around its middle
++			Common::Rect r = _mouseList[i].rect;
++			if (r.width() < 16) {
++				r.left -= (16 - r.width()) / 2;
++				r.right = r.left + 16;
++			}
++			if (r.height() < 16) {
++				r.top -= (16 - r.height()) / 2;
++				r.bottom = r.top + 16;
++			}
++			if (_mouseList[i].priority == priority && r.contains(mousePos)) {
++#else
+ 			if (_mouseList[i].priority == priority && _mouseList[i].rect.contains(mousePos)) {
++#endif
+ 				// Record id
+ 				_mouseTouching = _mouseList[i].id;
+ 
 diff --git a/engines/sword2/music.cpp b/engines/sword2/music.cpp
 index ce0ca41067c..86272e15667 100644
 --- a/engines/sword2/music.cpp
@@ -18387,7 +18415,7 @@ index b12fb2b74fa..4f2e859875c 100644
  
  	bool checkValid(uint32 res);
 diff --git a/engines/sword2/saveload.cpp b/engines/sword2/saveload.cpp
-index 390fa777645..68b877f02e0 100644
+index 390fa777645..09febe33069 100644
 --- a/engines/sword2/saveload.cpp
 +++ b/engines/sword2/saveload.cpp
 @@ -33,6 +33,7 @@
@@ -18438,7 +18466,28 @@ index 390fa777645..68b877f02e0 100644
  uint32 Sword2Engine::saveData(uint16 slotNo, byte *buffer, uint32 bufferSize) {
  	Common::String saveFileName = getSaveStateName(slotNo);
  
-@@ -255,6 +289,17 @@ uint32 Sword2Engine::restoreFromBuffer(byte *buffer, uint32 size) {
+@@ -191,8 +225,20 @@ uint32 Sword2Engine::restoreGame(uint16 slotNo) {
+ 		// and fnRegisterFrame()
+ 		_mouse->resetMouseList();
+ 
++#ifdef GW_SWORD2_SLIM
++		// Game & Watch: the save made at a change of zone is made in the middle of the
++		// change of room, and its first cycle is the one that puts the new room's list in:
++		// as the game's own cycle does (Sword2Engine::gameCycle), again until none does
++		for (int n = 0; _logic->processSession(); n++) {
++			if (n == 8)
++				error("restore 1st cycle failed??");
++			_screen->resetRenderLists();
++			_mouse->resetMouseList();
++		}
++#else
+ 		if (_logic->processSession())
+ 			error("restore 1st cycle failed??");
++#endif
+ 	}
+ 
+ 	// Force the game engine to pick a cursor. This appears to be needed
+@@ -255,6 +301,17 @@ uint32 Sword2Engine::restoreFromBuffer(byte *buffer, uint32 size) {
  
  	uint32 screenId = readS.readUint32LE();
  	uint32 runListId = readS.readUint32LE();

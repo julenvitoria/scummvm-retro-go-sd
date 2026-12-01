@@ -412,6 +412,7 @@ static void audio_stop(void)
 	if (!g_audio_on) return;
 	pcm_audio_set(0, 0);
 	pcm_audio_enable(0);
+	audio_clear_buffers();          /* (the firmware plays its two halves on and on: the last 33 ms, as a buzz) */
 	g_audio_on = false;
 }
 
