@@ -23,6 +23,9 @@ typedef struct {
 #define PACK_SCUMM7 1                 /* a SCUMM v7 data file's blocks but its sounds */
 #define PACK_SKY    2                 /* Beneath a Steel Sky's sky.dsk: its files but the speech, unpacked */
 #define PACK_SWORD2 3                 /* a Broken Sword II cluster's resources but its bigger sounds */
+#define PACK_SWORD1 4                 /* a Broken Sword cluster as it is: the pack on the card is only the
+                                         table of its resources, its blocks are the cluster's own bytes
+                                         (svm_pack_read) -- so that it goes into the flash in pieces */
 #define SVM_SWORD2_WAV_IN_PACK (16u << 10)   /* a sound effect bigger than this stays on the card */
 #define SVM_SWORD2_PACKED (4u << 20)          /* a cluster bigger than this gets a pack (the others go in whole) */
 int svm_pack_candidate(const char *path, uint32_t size);   /* 0, or the kind of pack this file gets */
@@ -46,6 +49,9 @@ const pack_entry_t *svm_pack_find(const pack_head_t *h, uint32_t pos, uint32_t n
    common part (16.3 MB) did not fit a 64 MB flash, 3 MB short) */
 extern uint32_t svm_pack_piece;
 int svm_pack_split(void *f, const pack_head_t *h, uint32_t *starts, int cap);
+/* n bytes of the pack from offset off: from its file f, or -- PACK_SWORD1 -- its table from f
+   and the rest from the cluster, src (open; NULL for the other kinds). 1: read */
+int svm_pack_read(void *f, void *src, const pack_head_t *h, uint32_t off, void *buf, uint32_t n);
 /* where offset off of the pack is in memory (plat_map_pack()'s pack: platform_*.c) */
 const void *plat_pack_ptr(const pack_head_t *h, uint32_t off);
 

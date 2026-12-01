@@ -381,6 +381,9 @@ static int bs2_clu(const char *path, uint32_t size)
 	snprintf(b ? b + 1 : tab, 16, "resource.tab");
 	char own[512];
 	snprintf(own, sizeof own, "%s", ci(tab));
+	if (access(own, F_OK) == 0) return 1;
+	snprintf(b ? b + 1 : tab, 16, "swordres.rif");      /* (Broken Sword's, likewise) */
+	snprintf(own, sizeof own, "%s", ci(tab));
 	return access(own, F_OK) == 0;
 }
 
@@ -500,13 +503,15 @@ const void *plat_pack_ptr(const pack_head_t *h, uint32_t off)
 	return (const uint8_t *)h + off;
 }
 
+static void *g_piece_src; static const pack_head_t *g_piece_head;   /* (PACK_SWORD1: svm_pack_read) */
 static const uint8_t *map_piece(FILE *f, uint32_t start, uint32_t len)
 {
 	long pg = sysconf(_SC_PAGESIZE);
 	size_t span = ((len + pg - 1) / pg + 1) * pg;
 	uint8_t *m = (uint8_t *)mmap(0, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (m == MAP_FAILED) return NULL;
-	if (fseek(f, start, SEEK_SET) || fread(m, 1, len, f) != len) return NULL;
+	if (g_piece_src) { if (!svm_pack_read(f, g_piece_src, g_piece_head, start, m, len)) return NULL; }
+	else if (fseek(f, start, SEEK_SET) || fread(m, 1, len, f) != len) return NULL;
 	mprotect(m, span - pg, PROT_READ);       /* resources used in place are read-only, as in flash */
 	mprotect(m + span - pg, pg, PROT_NONE);
 	return m;
@@ -569,12 +574,16 @@ const void *plat_map_pack(const char *path)
 	if (!f) return NULL;
 	int n;
 	if (getenv("GW_PACK_WHOLE")) { n = 1; packs[slot].start[0] = 0; }
-	else { if (strstr(dst, ".clu.gwpack")) svm_pack_piece = 3u << 20; n = svm_pack_split(f, &h, packs[slot].start, SVM_PACK_MAX_PIECES); }
+	else { if (strcasestr(dst, ".clu.gwpack")) svm_pack_piece = 3u << 20; n = svm_pack_split(f, &h, packs[slot].start, SVM_PACK_MAX_PIECES); }
+	g_piece_head = &h;
+	g_piece_src = h.reserved == PACK_SWORD1 ? plat_fopen(path, "rb") : NULL;
 	for (int k = 0; k < n; k++) {
 		uint32_t end = k + 1 < n ? packs[slot].start[k + 1] : h.total;
 		packs[slot].at[k] = map_piece(f, packs[slot].start[k], end - packs[slot].start[k]);
 		if (!packs[slot].at[k]) n = 0;
 	}
+	if (g_piece_src) plat_fclose(g_piece_src);
+	g_piece_src = NULL;
 	fclose(f);
 	if (!n) return NULL;
 	fprintf(stderr, "pack: %s in %d pieces\n", dst, n);

@@ -318,6 +318,32 @@ static void frame_tick(void)
 	common_emu_frame_loop();
 }
 
+/* A Retro-Go save state's preview. The firmware writes it from the frame rg_screenshot() hands
+   it: in this screen mode, the frame's 76800 indices and the first 32 colours of the palette --
+   made for consoles of a few colours; a game of 256 showed as noise in the list of saves. The
+   list also takes a preview of 153600 bytes as a plain RGB565 picture, so once the firmware
+   has written its own (after rg_save(), before the game goes on or is left) it is written
+   again like that: shot_fix(), with the frame as the panel has it (fb: the hardware's
+   indices, g_hw their colours). */
+static char g_shot_path[160];
+static void shot_fix(const uint8_t *fb)
+{
+	if (!g_shot_path[0]) return;
+	FILE *f = fopen(g_shot_path, "wb");
+	g_shot_path[0] = 0;
+	if (!f) return;
+	static uint16_t row[GW_LCD_WIDTH];
+	for (int y = 0; y < GW_LCD_HEIGHT; y++) {
+		for (int x = 0; x < GW_LCD_WIDTH; x++) {
+			uint32_t c = g_hw[fb[y * GW_LCD_WIDTH + x]];
+			row[x] = (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
+		}
+		if (fwrite(row, 1, sizeof row, f) != sizeof row) break;
+		if ((y & 31) == 0) wdog_refresh();
+	}
+	fclose(f);
+}
+
 void plat_present(const uint8_t *pixels, int pitch, int w, int h)
 {
 	bar_end(false);                         /* (an engine that stopped before 100%: drawing again) */
@@ -329,6 +355,7 @@ void plat_present(const uint8_t *pixels, int pitch, int w, int h)
 	static uint32_t frames;
 	if ((++frames & 255) == 0) stack_report();
 	draw_frame((uint8_t *)lcd_get_active_buffer(), pixels, pitch, w, h);
+	shot_fix((const uint8_t *)lcd_get_active_buffer());
 	osk_draw((uint8_t *)lcd_get_active_buffer(), g_hw);
 	frame_tick();
 	common_ingame_overlay();
@@ -1041,7 +1068,7 @@ static uint32_t g_flash_kb;
 /* piece k of the pack in the flash, by key (the firmware's blob store): put there from the
    card when it is not there yet. The key carries what the pack was made from, so a new pack
    (the game's files changed) does not find the old pieces. */
-static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h, uint32_t start, uint32_t len,
+static const uint8_t *pack_piece(void *f, void *fsrc, const char *name, const pack_head_t *h, uint32_t start, uint32_t len,
                                  int k, uint32_t *done, uint32_t total)
 {
 	char key[96];
@@ -1057,11 +1084,11 @@ static const uint8_t *pack_piece(void *f, const char *name, const pack_head_t *h
 	uint8_t *buf = (uint8_t *)malloc(16384);
 	if (!buf) return NULL;
 	mark_before_copy();
-	if (!plat_fseek(f, (int32_t)start, 0) || !store_data_begin(&st, key, len)) { free(buf); return NULL; }
+	if (!store_data_begin(&st, key, len)) { free(buf); return NULL; }
 	uint8_t last = 0xff;
 	for (uint32_t left = len; left;) {
 		uint32_t n = left < 16384 ? left : 16384;
-		if (plat_fread(buf, n, f) != n || !store_data_append(&st, buf, n)) { store_data_abort(&st); free(buf); return NULL; }
+		if (!svm_pack_read(f, fsrc, h, start + (len - left), buf, n) || !store_data_append(&st, buf, n)) { store_data_abort(&st); free(buf); return NULL; }
 		left -= n;
 		*done += n;
 		uint8_t pct = (uint8_t)((uint64_t)*done * 100 / total);
@@ -1090,7 +1117,7 @@ static void cache_pack(const char *name, uint32_t size)
 		}
 	}
 	if (!valid) {
-		logf_("ScummVM: making %s.gwpack (the resources but the sounds, for the flash)\n", name);
+		logf_("ScummVM: making %s.gwpack (%s)\n", name, g_bs && !g_bs2 ? "the table of its resources" : "the resources but the sounds, for the flash");
 		if (g_bs2) prep_label(name);
 		pack_progress(0);
 		int built = svm_pack_build(src, size, dst, pack_progress);
@@ -1108,15 +1135,18 @@ static void cache_pack(const char *name, uint32_t size)
 	typeof(g_pack[0]) *P = &g_pack[g_packs];
 	void *f = plat_fopen(dst, "rb");
 	if (!f) return;
+	void *fsrc = h.reserved == PACK_SWORD1 ? plat_fopen(src, "rb") : NULL;   /* (its blocks: the cluster's own) */
+	if (h.reserved == PACK_SWORD1 && !fsrc) { plat_fclose(f); return; }
 	P->pieces = svm_pack_split(f, &h, P->start, SVM_PACK_MAX_PIECES);
 	uint32_t done = 0;
 	int k = 0;
 	for (; k < P->pieces; k++) {
 		uint32_t end = k + 1 < P->pieces ? P->start[k + 1] : h.total;
-		P->at[k] = pack_piece(f, name, &h, P->start[k], end - P->start[k], k, &done, h.total);
+		P->at[k] = pack_piece(f, fsrc, name, &h, P->start[k], end - P->start[k], k, &done, h.total);
 		if (!P->at[k]) break;
 	}
 	plat_fclose(f);
+	if (fsrc) plat_fclose(fsrc);
 	if (g_copy_cancel) copy_cancelled();
 	bar_end(true);
 	if (!P->pieces || k < P->pieces) {
@@ -1262,7 +1292,9 @@ static void cache_rel(const char *name, uint32_t size)
 	/* Broken Sword II's clusters (up to 40 MB, and the game cannot do without the one of the
 	   part being played) go in as packs, in pieces: Paris, 28 MB in one, found no room in a row
 	   in a flash that already held the common part (pack.c) */
-	if (g_bs2 && size > SVM_SWORD2_PACKED && n > 4 && !strcasecmp(name + n - 4, ".clu")) {
+	/* (Broken Sword's too, since: a 24 MB zone in one piece needs 24 MB free in a row, and
+	   where it does not fit it leaves that room unused; its pack on the card is only a table) */
+	if (g_bs && size > SVM_SWORD2_PACKED && n > 4 && !strcasecmp(name + n - 4, ".clu")) {
 		cache_pack(name, size);
 		return;
 	}
@@ -1361,9 +1393,9 @@ static bool bs_detect(void)
 {
 	char p[340];
 	snprintf(p, sizeof p, "%s/clusters/swordres.rif", g_game);
-	if (plat_stat(p).exists) { strcpy(g_bs_dir, "clusters/"); return g_bs = true; }
+	if (plat_stat(p).exists) { strcpy(g_bs_dir, "clusters/"); svm_pack_piece = 3u << 20; return g_bs = true; }
 	snprintf(p, sizeof p, "%s/swordres.rif", g_game);
-	if (plat_stat(p).exists) { g_bs_dir[0] = 0; return g_bs = true; }
+	if (plat_stat(p).exists) { g_bs_dir[0] = 0; svm_pack_piece = 3u << 20; return g_bs = true; }
 	/* Broken Sword II */
 	snprintf(p, sizeof p, "%s/clusters/resource.tab", g_game);
 	if (plat_stat(p).exists) strcpy(g_bs_dir, "clusters/");
@@ -1767,6 +1799,13 @@ static bool rg_save(const char *path)
 	if (is_off_state(path)) {
 		FILE *f = fopen(OFF_ID, "wb");
 		if (f) { fwrite(g_game_path, 1, strlen(g_game_path), f); fclose(f); }
+	} else {
+		/* (its preview, "<name>-<slot>.raw" next to "<name>-<slot>.sav": shot_fix) */
+		size_t n = strlen(path);
+		if (n > 4 && n < sizeof g_shot_path && !strcasecmp(path + n - 4, ".sav")) {
+			strcpy(g_shot_path, path);
+			strcpy(g_shot_path + n - 4, ".raw");
+		}
 	}
 	return true;
 }
@@ -1855,6 +1894,11 @@ static void rg_shutdown(void)
 {
 	audio_stop();
 	gw_card_files_drop();
+	if (g_shot_path[0] && g_last) {          /* (saved and left: the preview, before going) */
+		uint8_t *fb = (uint8_t *)lcd_get_active_buffer();
+		draw_frame(fb, g_last, g_last_pitch, g_last_w, g_last_h);
+		shot_fix(fb);
+	}
 	if (g_game[0] && !g_quitting) {
 		plat_log("ScummVM: leaving through the firmware (PAUSE/SET quit, or standby)\n");
 		log_save();

@@ -30,6 +30,7 @@
 #define PACK_VERSION 1u                 /* Beneath a Steel Sky's pack */
 #define PACK_VERSION_SCUMM7 2u          /* 2: blocks after a run of junk in an LFLF are packed too */
 #define PACK_VERSION_SWORD2 3u
+#define PACK_VERSION_SWORD1 4u
 #define COPY_CHUNK   (16u << 10)
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -111,6 +112,108 @@ static int clu_table(void *f, uint32_t size, uint32_t *off, uint32_t *count)
 	if (!read_at(f, *off, b, 8)) return 0;
 	return le32(b) < size && le32(b + 4) <= size;
 }
+/* Broken Sword: swordres.rif, next to the cluster, lists every cluster's resources (where
+   and how long); the cluster itself has no table. The entries of the cluster 'path', sorted,
+   in *out (malloc); 0: not one of that game's clusters. count_only: just whether it is. */
+static void *rif_open(const char *clu)
+{
+	char p[330];
+	size_t n = strlen(clu);
+	if (n < 5 || n >= 300 || strcasecmp(clu + n - 4, ".clu")) return NULL;
+	const char *b = clu + n;
+	while (b > clu && b[-1] != '/' && b[-1] != '\\') b--;
+	static const char *const names[] = { "SWORDRES.RIF", "swordres.rif", "Swordres.rif" };
+	for (int i = 0; i < 3; i++) {
+		snprintf(p, sizeof p, "%.*s%s", (int)(b - clu), clu, names[i]);
+		void *f = plat_fopen(p, "rb");
+		if (f) return f;
+	}
+	return NULL;
+}
+static int by_src(const void *a, const void *b);
+static int sword1_entries(const char *clu, uint32_t clu_size, pack_entry_t **out, uint32_t *count)
+{
+	void *f = rif_open(clu);
+	if (!f) return 0;
+	size_t n = strlen(clu);
+	const char *b = clu + n;
+	while (b > clu && b[-1] != '/' && b[-1] != '\\') b--;
+	size_t bl = n - 4 - (size_t)(b - clu);
+	uint8_t w[8], label[32];
+	uint32_t *ci = NULL, *gi = NULL, *ri = NULL, cap = 0, cnt = 0;
+	pack_entry_t *e = NULL;
+	int ok = 0, found = 0;
+	if (plat_fread(w, 4, f) != 4) goto done;
+	uint32_t nclu = le32(w);
+	if (!nclu || nclu > 4096) goto done;
+	ci = (uint32_t *)malloc(nclu * 4);
+	if (!ci || plat_fread(ci, nclu * 4, f) != nclu * 4) goto done;
+	for (uint32_t c = 0; c < nclu && !found; c++) {
+		if (!ci[c]) continue;
+		if (plat_fread(label, 32, f) != 32 || plat_fread(w, 4, f) != 4) goto done;
+		label[31] = 0;
+		uint32_t ngrp = le32(w);
+		if (ngrp > 65536) goto done;
+		int mine = strlen((char *)label) == bl && !strncasecmp((char *)label, b, bl);
+		free(gi);
+		gi = (uint32_t *)malloc(ngrp * 4 + 4);
+		if (!gi || plat_fread(gi, ngrp * 4, f) != ngrp * 4) goto done;
+		for (uint32_t g = 0; g < ngrp; g++) {
+			if (!gi[g]) continue;
+			if (plat_fread(w, 4, f) != 4) goto done;
+			uint32_t nres = le32(w);
+			if (nres > 65536) goto done;
+			free(ri);
+			ri = (uint32_t *)malloc(nres * 4 + 4);
+			if (!ri || plat_fread(ri, nres * 4, f) != nres * 4) goto done;
+			for (uint32_t r = 0; r < nres; r++) {
+				if (!ri[r]) continue;
+				if (plat_fread(w, 8, f) != 8) goto done;
+				uint32_t off = le32(w), len = le32(w + 4);
+				if (!mine || !len || off >= clu_size || len > clu_size - off) continue;
+				if (cnt == cap) {
+					cap = cap ? cap * 2 : 256;
+					pack_entry_t *ne = (pack_entry_t *)realloc(e, cap * sizeof *e);
+					if (!ne) goto done;
+					e = ne;
+				}
+				e[cnt].src = off;
+				e[cnt].size = len;
+				e[cnt].pack = 0;
+				cnt++;
+			}
+		}
+		if (mine) found = 1;
+	}
+	if (!found || !cnt) goto done;
+	qsort(e, cnt, sizeof *e, by_src);
+	/* (one resource listed twice, or one inside another: one entry -- the table is searched
+	   for the entry that holds a read whole) */
+	uint32_t k = 0;
+	for (uint32_t i = 1; i < cnt; i++) {
+		if (e[i].src < e[k].src + e[k].size) {
+			uint32_t end = e[i].src + e[i].size;
+			if (end > e[k].src + e[k].size) e[k].size = end - e[k].src;
+		} else e[++k] = e[i];
+	}
+	cnt = k + 1;
+	ok = 1;
+done:
+	plat_fclose(f);
+	free(ci); free(gi); free(ri);
+	if (ok && out) { *out = e; *count = cnt; }
+	else { free(e); if (ok && count) *count = cnt; }
+	return ok;
+}
+static int sword1_clu(const char *path, uint32_t size)
+{
+	void *f = rif_open(path);
+	if (!f) return 0;
+	plat_fclose(f);
+	uint32_t n = 0;
+	return sword1_entries(path, size, NULL, &n);
+}
+
 static int by_src(const void *a, const void *b)
 {
 	uint32_t x = ((const pack_entry_t *)a)->src, y = ((const pack_entry_t *)b)->src;
@@ -119,6 +222,7 @@ static int by_src(const void *a, const void *b)
 
 int svm_pack_candidate(const char *path, uint32_t size)
 {
+	if (sword1_clu(path, size)) return PACK_SWORD1;
 	if (clu_name(path)) {
 		uint32_t off, count;
 		void *c = plat_fopen(path, "rb");
@@ -146,6 +250,12 @@ int svm_pack_valid(const pack_head_t *h, uint32_t pack_size, const char *src, ui
 {
 	char dnr[320];
 	uint32_t version = sky_dnr_path(src, dnr, sizeof dnr) ? PACK_VERSION : clu_name(src) ? PACK_VERSION_SWORD2 : PACK_VERSION_SCUMM7;
+	if (h->magic == PACK_MAGIC && h->version == PACK_VERSION_SWORD1) {
+		/* (the file is the table alone; the pack, the table and the cluster after it) */
+		if (h->reserved != PACK_SWORD1 || pack_size != h->data_off || h->total != h->data_off + src_size) return 0;
+		version = PACK_VERSION_SWORD1;
+		pack_size = h->total;
+	}
 	if (pack_size < sizeof *h || h->magic != PACK_MAGIC || h->version != version ||
 	    h->src_size != src_size || h->total != pack_size || !h->count ||
 	    h->data_off != sizeof *h + h->count * sizeof(pack_entry_t))
@@ -174,6 +284,25 @@ int svm_pack_build(const char *src, uint32_t src_size, const char *dst, void (*p
 	memset(&h, 0, sizeof h);
 	in = plat_fopen(src, "rb");
 	if (!in || !fingerprint(in, src_size, &h.src_sum)) goto done;
+
+	if (sword1_clu(src, src_size)) {
+		/* Broken Sword: the table alone -- each resource where it is in the cluster, after it */
+		if (!sword1_entries(src, src_size, &e, &count)) goto done;
+		h.magic = PACK_MAGIC;
+		h.version = PACK_VERSION_SWORD1;
+		h.reserved = PACK_SWORD1;
+		h.src_size = src_size;
+		h.count = count;
+		h.data_off = sizeof h + count * sizeof *e;
+		h.total = h.data_off + src_size;
+		for (uint32_t i = 0; i < count; i++) e[i].pack = h.data_off + e[i].src;
+		out = plat_fopen(dst, "wb");
+		if (!out || plat_fwrite(&h, sizeof h, out) != sizeof h ||
+		    plat_fwrite(e, count * sizeof *e, out) != count * sizeof *e) goto done;
+		if (progress) progress(100);
+		ok = 1;
+		goto done;
+	}
 
 	uint8_t hd[8];
 	uint32_t o = 8;
@@ -285,6 +414,18 @@ done:
 
 uint32_t svm_pack_piece = SVM_PACK_PIECE;
 
+int svm_pack_read(void *f, void *src, const pack_head_t *h, uint32_t off, void *buf, uint32_t n)
+{
+	uint8_t *d = (uint8_t *)buf;
+	if (h->reserved != PACK_SWORD1 || !src) return read_at(f, off, d, n);
+	if (off < h->data_off) {
+		uint32_t k = h->data_off - off < n ? h->data_off - off : n;
+		if (!read_at(f, off, d, k)) return 0;
+		off += k; d += k; n -= k;
+	}
+	return !n || read_at(src, off - h->data_off, d, n);
+}
+
 int svm_pack_split(void *f, const pack_head_t *h, uint32_t *starts, int cap)
 {
 	pack_entry_t e[64];
@@ -296,7 +437,7 @@ int svm_pack_split(void *f, const pack_head_t *h, uint32_t *starts, int cap)
 		uint32_t k = h->count - i < 64 ? h->count - i : 64;
 		if (plat_fread(e, k * sizeof *e, f) != k * sizeof *e) return 0;
 		for (uint32_t j = 0; j < k; j++) {
-			uint32_t end = e[j].pack + ((e[j].size + 3) & ~3u);
+			uint32_t end = e[j].pack + (h->reserved == PACK_SWORD1 ? e[j].size : (e[j].size + 3) & ~3u);   /* (the cluster's own bytes: not padded) */
 			if (e[j].pack < start || end > h->total) return 0;   /* not in order: not a pack of ours */
 			if (end - start > svm_pack_piece && e[j].pack > start) {
 				if (n == cap) return 0;
