@@ -15169,7 +15169,7 @@ index 8b0b8ce28a6..035f5626b89 100644
  
  	static uint32 giveScriptVar(uint32 s);
 diff --git a/engines/sword1/animation.cpp b/engines/sword1/animation.cpp
-index 6dd77a271ff..63ce3d793b9 100644
+index 6dd77a271ff..10ce2469a6b 100644
 --- a/engines/sword1/animation.cpp
 +++ b/engines/sword1/animation.cpp
 @@ -20,6 +20,9 @@
@@ -15238,11 +15238,10 @@ index 6dd77a271ff..63ce3d793b9 100644
 +	if (audio)
 +		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, counted);
 +	const uint32 outRate = sys->getMixer()->getOutputRate();
-+	// (what the platform holds unplayed, in the film's samples; and of the film, what has been heard, in microseconds)
++	// (what the platform holds unplayed, in the film's samples)
 +	auto pendingNow = [&]() -> int64 {
 +		return (gw_audio_pending_samples && outRate) ? (int64)gw_audio_pending_samples() * rate / outRate : 0;
 +	};
-+	auto heardUs = [&]() -> int64 { return ((int64)counted->_read - pendingNow()) * 1000000 / rate; };
 +
 +	{
 +		Graphics::Surface *s = sys->lockScreen();
@@ -15319,25 +15318,26 @@ index 6dd77a271ff..63ce3d793b9 100644
 +			soundTo((int)(((uint64)counted->_read * 1000000 / rate + 400000) / us) + 1);
 +	};
 +	feed();
-+	// the film's clock: its sound as heard; the system's when it has none, or when its sound
-+	// has not moved for a second (muted by the platform, say)
++	// the film's clock: its sound as heard; the system's when it has none
 +	uint32 start = sys->getMillis();
 +	bool wall = !counted;
-+	int64 lastHeard = -1000000000;
-+	uint32 lastMove = start;
++	// (what has been heard of the film: what the mixer has taken of it, less what the platform
++	//  held unplayed when it last took some, plus the time gone by since -- so the clock goes on
++	//  when the film's sound is over before its picture, as at the end of Broken Sword's intro,
++	//  where the last frames waited for a sound that was not coming until a button was pressed;
++	//  what the platform holds now is no sign of that, the mixer keeps it full with silence)
++	uint32 lastRead = 0xffffffff, lastMove = start;
++	int64 pendAtMove = 0;
 +	auto timeFor = [&](int frame, int64 slackUs) -> bool {      // has frame's time (plus slack) come?
 +		const uint32 now = sys->getMillis();
 +		if (!wall) {
-+			const int64 hd = heardUs();
-+			if (hd != lastHeard) {
-+				lastHeard = hd;
++			if (counted->_read != lastRead) {
++				lastRead = counted->_read;
 +				lastMove = now;
-+			} else if (now - lastMove > 1000) {
-+				wall = true;
-+				start = now - (uint32)((uint64)frame * us / 1000);
++				pendAtMove = pendingNow();
 +			}
-+			if (!wall)
-+				return hd >= (int64)frame * us + slackUs;
++			const int64 hd = ((int64)lastRead - pendAtMove) * 1000000 / rate + (int64)(now - lastMove) * 1000;
++			return hd >= (int64)frame * us + slackUs;
 +		}
 +		return (int64)(now - start) * 1000 >= (int64)frame * us + slackUs;
 +	};
@@ -17339,7 +17339,7 @@ index 5cc7d430465..8b8ea11dbfb 100644
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
 diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
-index a7319a02862..d630e9adb4f 100644
+index a7319a02862..3071d61bc18 100644
 --- a/engines/sword2/animation.cpp
 +++ b/engines/sword2/animation.cpp
 @@ -22,6 +22,11 @@
@@ -17406,11 +17406,10 @@ index a7319a02862..d630e9adb4f 100644
 +	if (audio)
 +		sys->getMixer()->playStream(Audio::Mixer::kSFXSoundType, &handle, counted);
 +	const uint32 outRate = sys->getMixer()->getOutputRate();
-+	// (what the platform holds unplayed, in the film's samples; and of the film, what has been heard, in microseconds)
++	// (what the platform holds unplayed, in the film's samples)
 +	auto pendingNow = [&]() -> int64 {
 +		return (gw_audio_pending_samples && outRate) ? (int64)gw_audio_pending_samples() * rate / outRate : 0;
 +	};
-+	auto heardUs = [&]() -> int64 { return ((int64)counted->_read - pendingNow()) * 1000000 / rate; };
 +	if (leadIn)
 +		vm->_sound->playMovieSound(leadIn, kLeadInSound);
 +	const int leadOutFrame = frames > 60 ? frames - 60 : frames;
@@ -17517,25 +17516,26 @@ index a7319a02862..d630e9adb4f 100644
 +			soundTo((int)(((uint64)counted->_read * 1000000 / rate + 400000) / us) + 1);
 +	};
 +	feed();
-+	// the film's clock: its sound as heard; the system's when it has none, or when its sound
-+	// has not moved for a second (muted by the platform, say)
++	// the film's clock: its sound as heard; the system's when it has none
 +	uint32 start = sys->getMillis();
 +	bool wall = !counted;
-+	int64 lastHeard = -1000000000;
-+	uint32 lastMove = start;
++	// (what has been heard of the film: what the mixer has taken of it, less what the platform
++	//  held unplayed when it last took some, plus the time gone by since -- so the clock goes on
++	//  when the film's sound is over before its picture, as at the end of Broken Sword's intro,
++	//  where the last frames waited for a sound that was not coming until a button was pressed;
++	//  what the platform holds now is no sign of that, the mixer keeps it full with silence)
++	uint32 lastRead = 0xffffffff, lastMove = start;
++	int64 pendAtMove = 0;
 +	auto timeFor = [&](int frame, int64 slackUs) -> bool {      // has frame's time (plus slack) come?
 +		const uint32 now = sys->getMillis();
 +		if (!wall) {
-+			const int64 hd = heardUs();
-+			if (hd != lastHeard) {
-+				lastHeard = hd;
++			if (counted->_read != lastRead) {
++				lastRead = counted->_read;
 +				lastMove = now;
-+			} else if (now - lastMove > 1000) {
-+				wall = true;
-+				start = now - (uint32)((uint64)frame * us / 1000);
++				pendAtMove = pendingNow();
 +			}
-+			if (!wall)
-+				return hd >= (int64)frame * us + slackUs;
++			const int64 hd = ((int64)lastRead - pendAtMove) * 1000000 / rate + (int64)(now - lastMove) * 1000;
++			return hd >= (int64)frame * us + slackUs;
 +		}
 +		return (int64)(now - start) * 1000 >= (int64)frame * us + slackUs;
 +	};
