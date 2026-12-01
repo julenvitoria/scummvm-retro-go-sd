@@ -17249,7 +17249,7 @@ index 5cc7d430465..8b8ea11dbfb 100644
  	Common::Point _mouseCoord;
  	uint16 _mouseState;
 diff --git a/engines/sword2/animation.cpp b/engines/sword2/animation.cpp
-index a7319a02862..d7c2cbf6a54 100644
+index a7319a02862..641fcc8f90c 100644
 --- a/engines/sword2/animation.cpp
 +++ b/engines/sword2/animation.cpp
 @@ -22,6 +22,11 @@
@@ -17264,7 +17264,7 @@ index a7319a02862..d7c2cbf6a54 100644
  #include "common/mutex.h"
  #include "common/system.h"
  #include "common/textconsole.h"
-@@ -414,6 +419,293 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
+@@ -414,6 +419,296 @@ void MoviePlayer::drawFramePSX(const Graphics::Surface *frame) {
  	scaledFrame.free();
  }
  
@@ -17527,20 +17527,23 @@ index a7319a02862..d7c2cbf6a54 100644
 +		sys->unlockScreen();
 +		copyOut(nullptr, left + got - at);
 +
-+		const uint32 due = start + (uint32)((uint64)(k + 1) * us / 1000);
-+		if (sys->getMillis() < due + us / 1000)
-+			sys->updateScreen();
-+		while (sys->getMillis() < due) {
++		// (the frame is ready, and it is shown at its time: reading it from the card takes a
++		//  good part of a frame's time, and showing it as soon as it was read left the picture
++		//  that much behind its sound)
++		const uint32 due = start + (uint32)((uint64)k * us / 1000);
++		for (;;) {                               // (once at least: the buttons, and the sound's pump)
 +			Common::Event e;
 +			while (sys->getEventManager()->pollEvent(e)) {
 +				if (e.type == Common::EVENT_KEYDOWN || e.type == Common::EVENT_LBUTTONDOWN ||
 +				    e.type == Common::EVENT_RBUTTONDOWN || e.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START)
 +					skipped = true;
 +			}
-+			if (skipped)
++			if (skipped || sys->getMillis() >= due)
 +				break;
 +			sys->delayMillis(5);
 +		}
++		if (!skipped && sys->getMillis() < due + us / 1000)
++			sys->updateScreen();
 +	}
 +	closeText(nullptr);
 +	if (audio) {
