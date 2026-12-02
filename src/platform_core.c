@@ -332,8 +332,7 @@ static char g_shot_path[160];
    into the game's colours a point at a time, the nearest of 256 for each of 76800: a second
    or two at every step through the list, and in the colours of the room being played. So
    while the game runs the pictures are kept under another name ("…raw" -> "…rgb"), where the
-   firmware does not look, with a one-byte file in their place -- the list in the game shows
-   none, as it never did -- and they get
+   firmware does not look -- the list in the game shows none, as it never did -- and they get
    their name back on the way out: previews_hide() at the start, previews_show() at every
    way out. A game that stops without one (a reset) gets them back at its next clean exit. */
 static void preview_names(int slot, char *raw, char *rgb, size_t cap)
@@ -358,11 +357,6 @@ static void previews_hide(void)
 		if (!a.exists || a.size != GW_LCD_WIDTH * GW_LCD_HEIGHT * 2) continue;
 		remove(rgb);                          /* (one left by a game that was reset: this is the newer) */
 		rg_storage_rename(raw, rgb);
-		/* (and a file the firmware does not know as a picture in its place: with none to
-		   open, its list does not bring its two frames together either, and the pause menu
-		   stayed behind the list, flickering) */
-		FILE *f = fopen(raw, "wb");
-		if (f) { fputc(0, f); fclose(f); }
 	}
 }
 static void previews_show(void)
