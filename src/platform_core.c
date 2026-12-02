@@ -699,7 +699,9 @@ uint32_t plat_buttons(void)
 	if (menu) diag_save();
 #endif
 	if (menu) pcm_audio_set(0, 0);                       /* silence while the menu is open */
-	if (menu && g_pal_seen && !g_bar_on) {               /* (the menu's palette: see g_menu_pal) */
+	static uint32_t menu_pal_at;
+	if (menu && !g_menu_pal && g_pal_seen && !g_bar_on) {   /* (the menu's palette: see g_menu_pal) */
+		menu_pal_at = HAL_GetTick();
 		g_menu_pal = true;
 		build_hw_clut();
 		plat_redraw();                                   /* (the frame through the new map first: no specks) */
@@ -719,11 +721,16 @@ uint32_t plat_buttons(void)
 	   next read (GWCardFile), and the sound is taken up again. */
 	uint32_t t0 = HAL_GetTick();
 	common_emu_input_loop(&js, menu_options, &repaint);  /* PAUSE/SET menu, power, volume... */
-	if (g_menu_pal) {                                    /* (the game's own again: set below) */
+	bool away = HAL_GetTick() - t0 > 250;
+	/* (the game's own again, once the menu has been and gone. The firmware does not open it in
+	   the call that sees the button go down -- the palette put back right after that call was
+	   the game's by the time the menu came up, and the icon empty as before -- so: after a
+	   long stay in there, or when the button has been up for a while and no menu came) */
+	if (g_menu_pal && (away || (!menu && HAL_GetTick() - menu_pal_at > 1500))) {
 		g_menu_pal = false;
 		build_hw_clut();
+		if (!away && !g_bar_on) { lcd_sleep_while_swap_pending(); lcd_set_clut(g_hw, 256); }
 	}
-	bool away = HAL_GetTick() - t0 > 250;
 	if ((menu || away) && !g_bar_on)                            /* the menu used part of the CLUT */
 		lcd_set_clut(g_pal_seen ? g_hw : g_small_clut, g_pal_seen ? 256 : 16);
 	if (away) {
