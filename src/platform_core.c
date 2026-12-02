@@ -326,24 +326,96 @@ static void frame_tick(void)
    again like that: shot_fix(), with the frame as the panel has it (fb: the hardware's
    indices, g_hw their colours). */
 static char g_shot_path[160];
-/* (two test builds kept these previews under another name, "…rgb", while the game ran, with a
-   one-byte file in their place: any left like that by a game that was reset gets its name back) */
-static void previews_restore(void)
+/* ...but only for the launcher's list. The list of saves opened from the game's pause menu
+   ("reload") shows a slot's preview too, as its backdrop, and there -- this screen mode -- the
+   firmware turns an RGB565 picture into the game's colours a point at a time, the nearest of
+   256 for each of 76800: a second at every step through the list, and in the colours of the
+   room being played. What it does at once is a file of the frame's own size, 76800 bytes,
+   read straight to the screen; and a file it does not know, it leaves the screen as it is.
+   So, while the game runs:
+     - the RGB565 pictures are kept under another name ("…raw" -> "…rgb"): previews_hide()
+       at the start, and what a save in the game makes is written there (shot_fix);
+     - when the pause menu opens, the frame on the screen is written as the preview of the
+       slot the list starts on (the newest save, as the firmware picks it), and the other
+       used slots get a one-byte file: the list has the game behind it, and moves at once
+       (previews_pause) -- with no file at all the firmware does not bring its two frames
+       together, and the pause menu stayed behind the list, flickering;
+     - on every way out they get their names back, for the launcher: previews_show(). A game
+       that stops without one (a reset) gets them back at its next clean exit. */
+#define SHOT_RGB ((uint32_t)GW_LCD_WIDTH * GW_LCD_HEIGHT * 2)
+static bool slot_paths(int slot, char *sav, char *raw, char *rgb, size_t cap)
 {
-	char raw[160], rgb[160];
+	char *p = odroid_system_get_path(ODROID_PATH_SAVE_STATE + slot, NULL);
+	if (!p) return false;
+	snprintf(sav, cap, "%s", p);
+	free(p);
+	p = odroid_system_get_path(ODROID_PATH_SCREENSHOT + slot, NULL);
+	if (!p) return false;
+	snprintf(raw, cap, "%s", p);
+	free(p);
+	size_t n = strlen(raw);
+	if (n < 5 || strcasecmp(raw + n - 4, ".raw")) return false;
+	strcpy(rgb, raw);
+	strcpy(rgb + n - 4, ".rgb");
+	return true;
+}
+static void previews_hide(void)
+{
+	char sav[160], raw[160], rgb[160];
 	for (int i = 0; i < 4; i++) {
-		char *p = odroid_system_get_path(ODROID_PATH_SCREENSHOT + i, NULL);
-		if (!p) continue;
-		snprintf(raw, sizeof raw, "%s", p);
-		free(p);
-		size_t n = strlen(raw);
-		if (n < 5 || strcasecmp(raw + n - 4, ".raw")) continue;
-		strcpy(rgb, raw);
-		strcpy(rgb + n - 4, ".rgb");
-		if (!plat_stat(rgb).exists) continue;
-		remove(raw);
-		rg_storage_rename(rgb, raw);
+		if (!slot_paths(i, sav, raw, rgb, sizeof raw)) continue;
+		rg_stat_t a = rg_storage_stat(raw);
+		if (!a.exists || a.size != SHOT_RGB) continue;
+		remove(rgb);                          /* (one left by a game that was reset: this is the newer) */
+		rg_storage_rename(raw, rgb);
 	}
+}
+static void previews_show(void)
+{
+	char sav[160], raw[160], rgb[160];
+	for (int i = 0; i < 4; i++) {
+		if (!slot_paths(i, sav, raw, rgb, sizeof raw)) continue;
+		if (rg_storage_stat(rgb).exists) {
+			remove(raw);
+			rg_storage_rename(rgb, raw);
+		} else {
+			rg_stat_t a = rg_storage_stat(raw);     /* (a frame or a one-byte file of previews_pause: no preview) */
+			if (a.exists && (a.size == 1 || a.size == SHOT_RGB / 2)) remove(raw);
+		}
+	}
+}
+static void previews_pause(void)
+{
+	char sav[160], raw[160], rgb[160], first[160];
+	time_t newest = 0;
+	bool any = false;
+	first[0] = 0;
+	for (int i = 0; i < 4; i++) {
+		if (!slot_paths(i, sav, raw, rgb, sizeof raw)) continue;
+		rg_stat_t st = rg_storage_stat(sav);
+		if (!st.exists) continue;
+		if (!any || st.mtime > newest) { any = true; newest = st.mtime; strcpy(first, raw); }
+		rg_stat_t a = rg_storage_stat(raw);
+		if (a.exists && a.size == SHOT_RGB) {       /* (made by a build that left it there) */
+			remove(rgb);
+			rg_storage_rename(raw, rgb);
+			a.exists = false;
+		}
+		if (!a.exists || a.size == SHOT_RGB / 2) {  /* (none, or the frame of an earlier pause) */
+			FILE *f = fopen(raw, "wb");
+			if (f) { fputc(0, f); fclose(f); }
+		}
+	}
+	if (!first[0]) return;
+	FILE *f = fopen(first, "wb");
+	if (!f) return;
+	uint8_t *fb = (uint8_t *)lcd_get_active_buffer();
+	if (g_last) draw_frame(fb, g_last, g_last_pitch, g_last_w, g_last_h);   /* (whole, and the latest) */
+	for (uint32_t off = 0; off < SHOT_RGB / 2; off += 9600) {
+		if (fwrite(fb + off, 1, 9600, f) != 9600) break;
+		wdog_refresh();
+	}
+	fclose(f);
 }
 
 static void shot_fix(const uint8_t *fb)
@@ -555,6 +627,7 @@ uint32_t plat_buttons(void)
 	if (menu) diag_save();
 #endif
 	if (menu) pcm_audio_set(0, 0);                       /* silence while the menu is open */
+	if (menu) previews_pause();
 	/* The firmware may put the console to sleep inside common_emu_input_loop (the power button,
 	   released, or pressed together with PAUSE/SET) and wake it in there. For the sleep it closes
 	   every open file and unmounts the card (sdcard_deinit: file_table_close_all), so the FILEs
@@ -1596,6 +1669,7 @@ static void bs_fixed_noroom(const char *file, const char *zone)
 	logf_("ScummVM: Broken Sword II: no room in the flash for %s with %s: the game cannot go on\n", file, zone);
 	log_save();
 	message4(gw_i18n(i18n_bs_full1), gw_i18n(i18n_bs_full2), gw_i18n(i18n_bs_full3), gw_i18n(i18n_bs_full4));
+	previews_show();
 	odroid_system_switch_app(0);
 	for (;;) {}
 }
@@ -1607,7 +1681,8 @@ void gw_sword1_zone(const char *cluster)
 		audio_stop();
 		log_save();
 		message4(gw_i18n(i18n_bs_full1), gw_i18n(i18n_bs_full2), gw_i18n(i18n_bs_full3), gw_i18n(i18n_bs_full4));
-		odroid_system_switch_app(0);
+		previews_show();
+	odroid_system_switch_app(0);
 		for (;;) {}
 	}
 	char buf[160];
@@ -1622,6 +1697,7 @@ void gw_sword1_zone(const char *cluster)
 	audio_stop();
 	log_save();
 	message4(gw_i18n(i18n_bs_zone1), gw_i18n(i18n_bs_zone2), gw_i18n(i18n_bs_zone3), gw_i18n(i18n_bs_zone4));
+	previews_show();
 	odroid_system_switch_app(0);
 	for (;;) {}
 }
@@ -1827,7 +1903,7 @@ static bool rg_save(const char *path)
 		size_t n = strlen(path);
 		if (n > 4 && n < sizeof g_shot_path && !strcasecmp(path + n - 4, ".sav")) {
 			strcpy(g_shot_path, path);
-			strcpy(g_shot_path + n - 4, ".raw");
+			strcpy(g_shot_path + n - 4, ".rgb");      /* (under its other name while the game runs) */
 		}
 	}
 	return true;
@@ -1893,6 +1969,7 @@ void svm_fatal_exit(int code)
 		last_log_line(last, sizeof last);
 		message3("ScummVM stopped:", last, "(see /saves/scummvm/scummvm.log)");
 	}
+	previews_show();
 	odroid_system_switch_app(0);
 	for (;;) {}
 }
@@ -1903,6 +1980,7 @@ void plat_quit(void)
 	g_quitting = true;
 	audio_stop();
 	if (g_game[0]) log_save();
+	previews_show();
 	odroid_system_switch_app(0);
 }
 
@@ -1922,6 +2000,7 @@ static void rg_shutdown(void)
 		draw_frame(fb, g_last, g_last_pitch, g_last_w, g_last_h);
 		shot_fix(fb);
 	}
+	previews_show();
 	if (g_game[0] && !g_quitting) {
 		plat_log("ScummVM: leaving through the firmware (PAUSE/SET quit, or standby)\n");
 		log_save();
@@ -1954,7 +2033,7 @@ int svm_main(void)
 {
 	odroid_system_init(APPID_CORE, 22050);
 	odroid_system_emu_init(&rg_load, &rg_save, &rg_screenshot, &rg_shutdown, NULL, NULL, NULL);
-	previews_restore();
+	previews_hide();
 	common_emu_state.frame_time_10us = 0;      /* see frame_tick: count frames, never pace them */
 	lcd_setup_framebuffers(LCD_MODE_LUT8);
 	lcd_clear_buffers();
