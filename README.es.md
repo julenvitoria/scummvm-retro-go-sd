@@ -8,7 +8,7 @@ La 1.4.1 y anteriores no pueden cargar cores desde `/cores/`.
 
 No incluye juegos ni los incluirá: usa los tuyos.
 
-## Versión actual: v1.0.0
+## Versión actual: v1.0.1
 
 | Fichero | Motor | Versión / id |
 |---|---|---|
