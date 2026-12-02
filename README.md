@@ -12,7 +12,7 @@ Version 1.4.1 and earlier cannot load cores from `/cores/`.
 
 No games are included, nor will they be: bring your own.
 
-### Current version: v0.8.0
+### Current version: v1.0.0
 
 | File | Engine | Version / id |
 |---|---|---|
@@ -562,7 +562,7 @@ La 1.4.1 y anteriores no pueden cargar cores desde `/cores/`.
 
 No incluye juegos ni los incluirá: usa los tuyos.
 
-### Versión actual: v0.8.0
+### Versión actual: v1.0.0
 
 | Fichero | Motor | Versión / id |
 |---|---|---|
