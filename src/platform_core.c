@@ -326,6 +326,26 @@ static void frame_tick(void)
    again like that: shot_fix(), with the frame as the panel has it (fb: the hardware's
    indices, g_hw their colours). */
 static char g_shot_path[160];
+/* (two test builds kept these previews under another name, "…rgb", while the game ran, with a
+   one-byte file in their place: any left like that by a game that was reset gets its name back) */
+static void previews_restore(void)
+{
+	char raw[160], rgb[160];
+	for (int i = 0; i < 4; i++) {
+		char *p = odroid_system_get_path(ODROID_PATH_SCREENSHOT + i, NULL);
+		if (!p) continue;
+		snprintf(raw, sizeof raw, "%s", p);
+		free(p);
+		size_t n = strlen(raw);
+		if (n < 5 || strcasecmp(raw + n - 4, ".raw")) continue;
+		strcpy(rgb, raw);
+		strcpy(rgb + n - 4, ".rgb");
+		if (!plat_stat(rgb).exists) continue;
+		remove(raw);
+		rg_storage_rename(rgb, raw);
+	}
+}
+
 static void shot_fix(const uint8_t *fb)
 {
 	if (!g_shot_path[0]) return;
@@ -1934,6 +1954,7 @@ int svm_main(void)
 {
 	odroid_system_init(APPID_CORE, 22050);
 	odroid_system_emu_init(&rg_load, &rg_save, &rg_screenshot, &rg_shutdown, NULL, NULL, NULL);
+	previews_restore();
 	common_emu_state.frame_time_10us = 0;      /* see frame_tick: count frames, never pace them */
 	lcd_setup_framebuffers(LCD_MODE_LUT8);
 	lcd_clear_buffers();
