@@ -59,7 +59,7 @@ static uint8_t g_lut[256];
 /* The firmware's overlay window. Its header says LCD_OVERLAY_CLUT_MAX (7), but firmware with the
    battery-bar colours stamps 9 (64..72) while the menu is up: Atlantis had 7,000 pixels in 71
    and 72, green and orange specks under the PAUSE menu. Kept clear: whichever is larger. */
-#define OV_SLOTS (LCD_OVERLAY_CLUT_MAX > 11 ? LCD_OVERLAY_CLUT_MAX : 11)   /* (9, and the two of BAT_DARK) */
+#define OV_SLOTS (LCD_OVERLAY_CLUT_MAX > 9 ? LCD_OVERLAY_CLUT_MAX : 9)
 /* The battery bars of the HUD (top strip of the PAUSE menu and of the progress bars) are two
    fixed RGB565 colours, 0x07C0 and 0xD940, that the firmware looks up by nearest colour: in its
    overlay slots, then in the CLUT the core loaded. In no palette, the green fell on the theme's
@@ -72,9 +72,13 @@ static uint8_t g_lut[256];
 /* The Options submenu of the PAUSE menu darkens the screen once more, the strip with the
    battery icon included. With 256 colours loaded the firmware darkens a colour by looking for
    the nearest to it at 60 % (LCD_DARKEN_PERCENT 40) -- and the nearest to the bars' green
-   darkened was the theme's green under them: the icon came out empty there. The two slots
-   after them hold exactly the two colours darkened, as the firmware works them out
-   (c * 60 / 100 a channel): found at distance 0, and the bars stay, a darker green. */
+   darkened was the theme's green under them: the icon came out empty there. So the palette
+   also holds exactly the two colours darkened, as the firmware works them out (c * 60 / 100
+   a channel) -- found at distance 0, and the bars stay, a darker green -- but only in slots
+   the game does not miss: one whose colour another slot has too, or so nearly (BAT_SPARE)
+   that the two cannot be told apart. A palette with no such slot keeps all its colours, and
+   the icon is empty in that submenu, as it was. */
+#define BAT_SPARE 150u                          /* dist(): some 4 levels of a channel */
 #define BAT_DARK(c) (((((c) >> 16 & 255) * (100 - LCD_DARKEN_PERCENT) / 100) << 16) | \
                      ((((c) >> 8 & 255) * (100 - LCD_DARKEN_PERCENT) / 100) << 8) | \
                      (((c) & 255) * (100 - LCD_DARKEN_PERCENT) / 100))
@@ -218,7 +222,28 @@ static void build_hw_clut(void)
 	}
 	if (LCD_OVERLAY_CLUT_MAX <= 7) {
 		g_hw[BAT_SLOT] = BAT_GREEN; g_hw[BAT_SLOT + 1] = BAT_RED;
-		g_hw[BAT_SLOT + 2] = BAT_DARK(BAT_GREEN); g_hw[BAT_SLOT + 3] = BAT_DARK(BAT_RED);
+		static const uint32_t dark[2] = { BAT_DARK(BAT_GREEN), BAT_DARK(BAT_RED) };
+		for (int k = 0; k < 2; k++) {
+			/* (a slot nothing else was sent to, with the nearest colour that stays) */
+			int victim = -1, to = -1;
+			uint32_t dv = BAT_SPARE + 1;
+			for (int i = 0; i < 256 && dv; i++) {
+				if (in_ov(i) || spare_of[i] == 1) continue;
+				for (int j = i + 1; j < 256; j++) {
+					if (in_ov(j) || spare_of[j] == 1) continue;
+					uint32_t d = dist(g_clut[i], g_clut[j]);
+					if (d >= dv) continue;
+					if (!spare_of[j]) { dv = d; victim = j; to = i; }          /* (never slot 0: the border's) */
+					else if (!spare_of[i] && i) { dv = d; victim = i; to = j; }
+					if (!dv) break;
+				}
+			}
+			if (victim < 0) break;
+			spare_of[victim] = 1;
+			spare_of[to] = 2;
+			g_lut[victim] = (uint8_t)to;
+			g_hw[victim] = dark[k];
+		}
 	}
 	uint32_t best = ~0u;
 	for (int i = 0; i < 256; i++) {
