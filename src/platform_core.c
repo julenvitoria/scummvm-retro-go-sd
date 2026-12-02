@@ -74,11 +74,12 @@ static uint8_t g_lut[256];
    the nearest to it at 60 % (LCD_DARKEN_PERCENT 40) -- and the nearest to the bars' green
    darkened was the theme's green under them: the icon came out empty there. So the palette
    also holds exactly the two colours darkened, as the firmware works them out (c * 60 / 100
-   a channel) -- found at distance 0, and the bars stay, a darker green -- but only in slots
-   the game does not miss: one whose colour another slot has too, or so nearly (BAT_SPARE)
-   that the two cannot be told apart. A palette with no such slot keeps all its colours, and
-   the icon is empty in that submenu, as it was. */
-#define BAT_SPARE 150u                          /* dist(): some 4 levels of a channel */
+   a channel) -- found at distance 0, and the bars stay, a darker green -- but only while the
+   PAUSE menu is up (g_menu_pal: the palette is built again as it opens and as it closes),
+   in the slots of the two colours of the game that are nearest to another: the game is
+   played with all its colours, and behind the menu, darkened, two of them are their
+   nearest. */
+static bool g_menu_pal;
 #define BAT_DARK(c) (((((c) >> 16 & 255) * (100 - LCD_DARKEN_PERCENT) / 100) << 16) | \
                      ((((c) >> 8 & 255) * (100 - LCD_DARKEN_PERCENT) / 100) << 8) | \
                      (((c) & 255) * (100 - LCD_DARKEN_PERCENT) / 100))
@@ -223,10 +224,10 @@ static void build_hw_clut(void)
 	if (LCD_OVERLAY_CLUT_MAX <= 7) {
 		g_hw[BAT_SLOT] = BAT_GREEN; g_hw[BAT_SLOT + 1] = BAT_RED;
 		static const uint32_t dark[2] = { BAT_DARK(BAT_GREEN), BAT_DARK(BAT_RED) };
-		for (int k = 0; k < 2; k++) {
+		for (int k = 0; k < 2 && g_menu_pal; k++) {
 			/* (a slot nothing else was sent to, with the nearest colour that stays) */
 			int victim = -1, to = -1;
-			uint32_t dv = BAT_SPARE + 1;
+			uint32_t dv = ~0u;
 			for (int i = 0; i < 256 && dv; i++) {
 				if (in_ov(i) || spare_of[i] == 1) continue;
 				for (int j = i + 1; j < 256; j++) {
@@ -698,6 +699,13 @@ uint32_t plat_buttons(void)
 	if (menu) diag_save();
 #endif
 	if (menu) pcm_audio_set(0, 0);                       /* silence while the menu is open */
+	if (menu && g_pal_seen && !g_bar_on) {               /* (the menu's palette: see g_menu_pal) */
+		g_menu_pal = true;
+		build_hw_clut();
+		plat_redraw();                                   /* (the frame through the new map first: no specks) */
+		lcd_sleep_while_swap_pending();
+		lcd_set_clut(g_hw, 256);
+	}
 	if (menu) previews_pause(true);
 	/* The firmware may put the console to sleep inside common_emu_input_loop (the power button,
 	   released, or pressed together with PAUSE/SET) and wake it in there. For the sleep it closes
@@ -711,6 +719,10 @@ uint32_t plat_buttons(void)
 	   next read (GWCardFile), and the sound is taken up again. */
 	uint32_t t0 = HAL_GetTick();
 	common_emu_input_loop(&js, menu_options, &repaint);  /* PAUSE/SET menu, power, volume... */
+	if (g_menu_pal) {                                    /* (the game's own again: set below) */
+		g_menu_pal = false;
+		build_hw_clut();
+	}
 	bool away = HAL_GetTick() - t0 > 250;
 	if ((menu || away) && !g_bar_on)                            /* the menu used part of the CLUT */
 		lcd_set_clut(g_pal_seen ? g_hw : g_small_clut, g_pal_seen ? 256 : 16);
