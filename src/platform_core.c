@@ -343,6 +343,11 @@ static char g_shot_path[160];
      - on every way out they get their names back, for the launcher: previews_show(). A game
        that stops without one (a reset) gets them back at its next clean exit. */
 #define SHOT_RGB ((uint32_t)GW_LCD_WIDTH * GW_LCD_HEIGHT * 2)
+/* ...unless the previews are asked for in that list too, slow as they are there: an option of
+   the pause menu (previews_cb), kept from one start to the next as a file in the saves' folder.
+   Then nothing is hidden: the firmware finds the RGB565 pictures, as the launcher does. */
+#define PREVIEWS_ON SAVE_DIR "/previews.on"
+static bool g_previews_slow;
 static bool slot_paths(int slot, char *sav, char *raw, char *rgb, size_t cap)
 {
 	char *p = odroid_system_get_path(ODROID_PATH_SAVE_STATE + slot, NULL);
@@ -362,6 +367,7 @@ static bool slot_paths(int slot, char *sav, char *raw, char *rgb, size_t cap)
 static void previews_hide(void)
 {
 	char sav[160], raw[160], rgb[160];
+	if (g_previews_slow) return;
 	for (int i = 0; i < 4; i++) {
 		if (!slot_paths(i, sav, raw, rgb, sizeof raw)) continue;
 		rg_stat_t a = rg_storage_stat(raw);
@@ -384,9 +390,11 @@ static void previews_show(void)
 		}
 	}
 }
-static void previews_pause(void)
+static void previews_show(void);
+static void previews_pause(bool frame)      /* frame: the screen has the game on it, to be written */
 {
 	char sav[160], raw[160], rgb[160], first[160];
+	if (g_previews_slow) { previews_show(); return; }
 	time_t newest = 0;
 	bool any = false;
 	first[0] = 0;
@@ -406,7 +414,7 @@ static void previews_pause(void)
 			if (f) { fputc(0, f); fclose(f); }
 		}
 	}
-	if (!first[0]) return;
+	if (!first[0] || !frame) return;
 	FILE *f = fopen(first, "wb");
 	if (!f) return;
 	uint8_t *fb = (uint8_t *)lcd_get_active_buffer();
@@ -577,6 +585,29 @@ static bool subtitles_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t e
 	return false;
 }
 
+/* The previews of the saves in the pause menu's list too: see previews_hide. The value says
+   what it costs, there being no way to say it while the firmware's list is up. */
+static const gw_i18n_entry_t i18n_previews[] = { { "en", "Save previews" }, { "es", "Vistas previas" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_previews_off[] = { { "en", "No" }, { "es", "No" }, GW_I18N_END };
+static const gw_i18n_entry_t i18n_previews_on[] = { { "en", "Yes, 1 s/slot" }, { "es", "Sí, 1 s/slot" }, GW_I18N_END };
+static char g_previews_value[32];
+static void previews_value(char *out) { snprintf(out, 16, "%s", gw_i18n(g_previews_slow ? i18n_previews_on : i18n_previews_off)); }
+static bool previews_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+	(void)repeat;
+	if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_ENTER) {
+		g_previews_slow = !g_previews_slow;
+		if (g_previews_slow) {
+			FILE *f = fopen(PREVIEWS_ON, "wb");
+			if (f) { fputc(1, f); fclose(f); }
+		} else remove(PREVIEWS_ON);
+		previews_pause(false);                   /* (as the list of saves is to find them, now; the
+		                                            game behind it from the next time the menu opens) */
+	}
+	previews_value(option->value);
+	return false;
+}
+
 /* "scumm 1A2B3C4D L2": the engine image's name and id (its file's CRC-32, tools/xip_pack.py)
    and the loader's version; "mono" for the single .bin */
 static char g_version[40];
@@ -607,6 +638,7 @@ uint32_t plat_buttons(void)
 	pal_flush();
 	static odroid_dialog_choice_t options[] = {
 		{ 400, "", g_voice_value, 1, subtitles_cb },
+		{ 402, "", g_previews_value, 1, previews_cb },
 		{ 401, "ScummVM", g_version, 0, NULL },        /* which engine image this is (svm_version) */
 		ODROID_DIALOG_CHOICE_LAST,
 	};
@@ -616,6 +648,8 @@ uint32_t plat_buttons(void)
 		if (mode >= 0) { talkie = 1; options[0].label = gw_i18n(i18n_subtitles); voice_value(g_voice_value, mode); }
 		else talkie = -1;
 	}
+	options[1].label = gw_i18n(i18n_previews);
+	previews_value(g_previews_value);
 	odroid_dialog_choice_t *menu_options = talkie == 1 ? options : options + 1;
 	odroid_gamepad_state_t js;
 	wdog_refresh();
@@ -627,7 +661,7 @@ uint32_t plat_buttons(void)
 	if (menu) diag_save();
 #endif
 	if (menu) pcm_audio_set(0, 0);                       /* silence while the menu is open */
-	if (menu) previews_pause();
+	if (menu) previews_pause(true);
 	/* The firmware may put the console to sleep inside common_emu_input_loop (the power button,
 	   released, or pressed together with PAUSE/SET) and wake it in there. For the sleep it closes
 	   every open file and unmounts the card (sdcard_deinit: file_table_close_all), so the FILEs
@@ -1903,7 +1937,7 @@ static bool rg_save(const char *path)
 		size_t n = strlen(path);
 		if (n > 4 && n < sizeof g_shot_path && !strcasecmp(path + n - 4, ".sav")) {
 			strcpy(g_shot_path, path);
-			strcpy(g_shot_path + n - 4, ".rgb");      /* (under its other name while the game runs) */
+			strcpy(g_shot_path + n - 4, g_previews_slow ? ".raw" : ".rgb");   /* (under its other name while the game runs) */
 		}
 	}
 	return true;
@@ -2033,6 +2067,7 @@ int svm_main(void)
 {
 	odroid_system_init(APPID_CORE, 22050);
 	odroid_system_emu_init(&rg_load, &rg_save, &rg_screenshot, &rg_shutdown, NULL, NULL, NULL);
+	g_previews_slow = plat_stat(PREVIEWS_ON).exists;
 	previews_hide();
 	common_emu_state.frame_time_10us = 0;      /* see frame_tick: count frames, never pace them */
 	lcd_setup_framebuffers(LCD_MODE_LUT8);

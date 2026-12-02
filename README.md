@@ -443,6 +443,12 @@ Macintosh (its buffers are cut to save memory) and FM-Towns.
   firmware's 4 slots and their previews, as in the other cores. Powering off saves too, and
   *Resume* in the game list carries on from there. These saves live where the firmware keeps
   every core's.
+  - The previews are seen in Retro-Go's list of games. In the *Reload* list inside a game the
+    slots show their date and time over the game as it is, and moving between them is
+    immediate.
+  - To see each slot's preview there too: PAUSE/SET → Options → **Save previews** → *Yes*. It
+    takes about a second per slot, with the screen still meanwhile, and the picture is shown
+    in the colours of the room being played. The choice is kept for every game.
 - **The game's own menu (TIME):** what F5 opens on a PC — save, load, play, quit. Type the
   save's name with the on-screen keyboard (GAME); left empty, it becomes the date and time. These saves are ScummVM's usual files, in `/saves/scummvm/`.
 - Saves carry no thumbnail (it would take 128 KB of memory).
@@ -994,6 +1000,13 @@ Macintosh (sus buffers están recortados para ahorrar memoria) y FM-Towns.
   huecos del firmware y su vista previa, como en los demás cores. Al apagar también se
   guarda, y *Resume* en la lista de juegos sigue desde ahí. Estas partidas van donde el
   firmware guarda las de todos los cores.
+  - Las vistas previas se ven en la lista de juegos de Retro-Go. En la lista de *Reload*
+    dentro de un juego, los huecos muestran su fecha y hora sobre el juego tal como está, y
+    pasar de uno a otro es inmediato.
+  - Para ver ahí también la vista previa de cada hueco: PAUSE/SET → Opciones → **Vistas
+    previas** → *Sí*. Tarda alrededor de un segundo por hueco, con la pantalla parada
+    mientras tanto, y la imagen sale con los colores de la sala en la que estás. La elección
+    se guarda para todos los juegos.
 - **Menú propio del juego (TIME):** lo que abre F5 en un PC: salvar, cargar, jugar, salir.
   El nombre se escribe con el teclado en pantalla (GAME); si se deja vacío, se usa la fecha y
   la hora. Estas partidas son los ficheros normales de ScummVM, en `/saves/scummvm/`.
