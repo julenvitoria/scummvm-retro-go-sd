@@ -56,6 +56,7 @@ los ficheros con identificador nuevo. Cada versión publica los suyos en sus not
 | Loom | SCUMM | ✅ | |
 | The Secret of Monkey Island (EGA, VGA, hablada) | SCUMM | ✅ | |
 | Monkey Island 2: LeChuck's Revenge | SCUMM | ✅ | |
+| Yonkey Island ([charnego.krusher.net](https://charnego.krusher.net)) | SCUMM | ✅ | parodia de fans de Monkey Island (CD) en castellano «charnego»; añade `game=monkey` a su `.scummvm` |
 | Indiana Jones and the Fate of Atlantis | SCUMM | ✅ | |
 | Day of the Tentacle | SCUMM | ✅ | |
 | Sam & Max Hit the Road | SCUMM | ✅ | |

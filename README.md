@@ -56,6 +56,7 @@ its own in its notes.
 | Loom | SCUMM | ✅ | |
 | The Secret of Monkey Island (EGA, VGA, talkie) | SCUMM | ✅ | |
 | Monkey Island 2: LeChuck's Revenge | SCUMM | ✅ | |
+| Yonkey Island ([charnego.krusher.net](https://charnego.krusher.net)) | SCUMM | ✅ | Spanish fan parody of Monkey Island (CD); add `game=monkey` to its `.scummvm` |
 | Indiana Jones and the Fate of Atlantis | SCUMM | ✅ | |
 | Day of the Tentacle | SCUMM | ✅ | |
 | Sam & Max Hit the Road | SCUMM | ✅ | |
