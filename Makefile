@@ -35,14 +35,26 @@ WARN     := -Wno-multichar -Wno-reorder -Wno-unknown-pragmas -Wno-unused-paramet
 all: core
 
 # patches/*.patch are applied to the submodule's working tree before anything is compiled
-# (GW_SCUMM_SLIM: engine buffers cut down for the console); applying twice is a no-op
+# (GW_SCUMM_SLIM: engine buffers cut down for the console); applying twice is a no-op.
+# Checked on EVERY make, not once: anything that resets the submodule (git submodule update,
+# a checkout with --recurse-submodules) takes the patch away again, and building on then gives
+# exactly the "undefined Scumm::MortimerEngine / InsaneRebel / Gob::SaveLoad_v6" links and a
+# heap too small for Lure and King's Quest V. The submodule must also be at the commit the repo
+# pins (git submodule update --init): config/sources.txt is that ScummVM's list of files.
 PATCHED  := build/.svm_patched
-$(PATCHED): $(wildcard patches/*.patch)
+$(PATCHED): $(wildcard patches/*.patch) FORCE
 	@mkdir -p $(dir $@)
-	@for p in $^; do \
-	  if git -C $(SVM) apply --reverse --check ../$$p 2>/dev/null; then echo "  (already applied) $$p"; \
+	@if [ "$$(git -C $(SVM) rev-parse --show-toplevel 2>/dev/null)" != "$$(cd $(SVM) && pwd -P)" ]; then \
+	  echo "$(SVM)/ is not checked out: git submodule update --init"; exit 1; fi
+	@want=$$(git rev-parse HEAD:$(SVM)); have=$$(git -C $(SVM) rev-parse HEAD); \
+	  if [ "$$want" != "$$have" ]; then echo "$(SVM)/ is at $$have, the repo pins $$want:" \
+	  "git submodule update --init (config/sources.txt is the pinned one's)"; exit 1; fi
+	@for p in $(wildcard patches/*.patch); do \
+	  if git -C $(SVM) apply --reverse --check ../$$p 2>/dev/null; then :; \
 	  else git -C $(SVM) apply ../$$p && echo "  PATCH $$p" || exit 1; fi; done
 	@touch $@
+.PHONY: FORCE
+FORCE:
 
 # ---------------------------------------------------------------- host
 # HOSTX: extra compiler flags for the PC build; with HB= for a second build beside the first,
