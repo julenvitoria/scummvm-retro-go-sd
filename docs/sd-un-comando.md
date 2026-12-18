@@ -1,0 +1,105 @@
+# Un comando de tarjeta por lectura (rama `sd-un-comando`)
+
+## Qué y por qué
+
+El stdio del firmware (newlib-nano) da a cada `FILE` un búfer de 1 KB, y un
+`fread()` grande pasa por él a trozos de 1 KB: un comando de tarjeta por KB. La
+copia de un juego a la flash externa lee a trozos de 16 KB (`plat_blob()`), y
+los juegos SCI y los ficheros que no caben en la flash leen de la tarjeta en
+cada cambio de sala. En DosAT el mismo arreglo dejó la escritura de 4 KB en
+3,5 ms en vez de 11,3 ms (consola, 2026-12-18).
+
+`src/sd_onecmd.c` es ese arreglo, sacado de `sd_fread`/`sd_fwrite` de DosAT
+(`src/main.c`, "ONE CARD COMMAND PER TRANSFER"; `docs/12_memory_tiers.md` §9g),
+y es el mismo fichero que en la rama `sd-un-comando` del File Manager:
+
+- **Lectura:** si la transferencia es al menos tan grande como el búfer del
+  `FILE`, primero se copia lo que el `FILE` ya tenía leído; luego su búfer pasa a
+  ser la memoria de destino y `fread()` lo llena con UN `f_read` de ese tamaño.
+  El búfer original vuelve siempre (`fclose()` lo libera), con `_r = 0`.
+- **Escritura:** igual, con `fflush()`, solo en el montaje SPI1 y nunca desde la
+  flash externa. En ScummVM casi no se usa (partidas guardadas).
+- Lo pequeño, los flujos sin búfer y los que van en el otro sentido siguen por
+  stdio.
+- El driver SPI de la tarjeta copia cada bloque por su propio búfer de DMA
+  (`user_diskio_spi.c`), así que el destino puede estar en cualquier memoria.
+
+## Qué cambia
+
+| Fichero | Cambio |
+|---|---|
+| `src/sd_onecmd.c`, `.h` | el módulo; `sd_onecmd` (interruptor en marcha, por defecto `SD_ONECMD`=1), `sd_rd_stats`/`sd_wr_stats` (llamadas, enteras, bytes, ciclos/256, tamaños) |
+| `src/platform_core.c` | `plat_fread()` y `plat_fwrite()` pasan por `sd_fread`/`sd_fwrite`: todas las lecturas de la tarjeta del núcleo |
+| `Makefile` | `sd_onecmd.o` en el cargador y en cada imagen de motor |
+| `tools/test/gwemu_sd_onecmd.py` | la prueba de gwemu |
+
+Cada imagen de motor lleva su propia copia de `sd_onecmd` y de los contadores:
+la sonda debe usar los símbolos del ELF del motor que está corriendo
+(`build/arm/eng/<motor>/scummvm.elf`).
+
+## Probado en gwemu (nivel 2; sin tiempos)
+
+`tools/test/gwemu_sd_onecmd.py` monta una tarjeta con el cargador, la imagen
+de UN motor y un juego, lo arranca y lee los contadores del motor. gwemu no da
+tiempos: lo que vale son las llamadas y sus tamaños.
+
+Lo que salió (2026-12-18, con juegos de la copia de la tarjeta, solo lectura):
+
+- **La copia de un juego a la flash NO pasa por `plat_fread`.** La hace el
+  firmware: `cache_rel()` llama a
+  `odroid_overlay_cache_file_in_flash_relocate_cancellable()`, que lee la
+  tarjeta con su propio código. Lure: 5 ficheros copiados y solo 5 llamadas a
+  `plat_fread`, todas de menos de 1 KB. El truco no acelera esa copia; para
+  eso habría que cambiar el firmware.
+- **Las lecturas de un juego SCI son diminutas.** King's Quest V, unos 5 min en
+  gwemu: 51.970 llamadas, todas de menos de 1 KB (0,2 MB en total, unos 4 B de
+  media). El truco solo actúa a partir del tamaño del búfer (1 KB), así que
+  aquí no hace nada. Esas lecturas ya las sirve el búfer de 1 KB del `FILE`:
+  un comando de tarjeta por cada KB recorrido. Lo que podría ayudar es un
+  búfer mayor (por ejemplo `setvbuf` de 8-16 KB en los ficheros del juego),
+  pero en lecturas desordenadas también puede empeorar: hay que medirlo en la
+  consola.
+- Donde el truco sí actúa: la copia de los paquetes (`plat_blob()` y
+  `cache_pack()`, trozos de 16 KB) y los ficheros grandes que se quedan en la
+  tarjeta (`GWCardFile::readAt()`, `GWPackedStream`). En gwemu no se llegó a
+  ellos: los dos juegos se quedan sin memoria antes (abajo).
+- El código del módulo es el mismo que en el File Manager, donde gwemu sí
+  comprobó byte a byte lecturas y escrituras enteras (copia de 2 MB, CRC32 y
+  zip).
+
+**Los dos juegos se quedan sin memoria en esta compilación.** Lure: heap de
+872 KB, "out of memory" y un assert en `GUI::Debugger::registerCmd`. King's
+Quest V: heap de 859 KB, "Resource too big" y el depurador. Lo único que hace
+este cambio en memoria es añadir unos 100 bytes, y el fallo llega antes de
+cualquier lectura grande. Seguramente viene del mismo desajuste del submódulo
+(abajo); `docs/lure-memory.md` hablaba de 886 KB.
+
+## Un problema aparte, de antes de este cambio
+
+Un clon nuevo de `main` con el submódulo en el commit que fija el repo
+(`24e1cad`) no enlaza los motores `scumm`, `gob`, `cge` y `sword1`: faltan
+`Scumm::MortimerEngine`, `Scumm::InsaneRebel1/2`, `Gob::SaveLoad_v6/v7`...
+Ese ScummVM tiene ficheros que `config/sources.txt` no lista. Pasa igual sin
+este cambio. Probablemente tu copia local del submódulo está en otro commit:
+conviene fijar en el repo el que usas de verdad.
+
+## Medido en la consola
+
+TODAVÍA NO: hace falta la consola. Pendiente (pasos 1 y 4 del encargo), cada
+carga con `sd_onecmd` = 1 y 0:
+
+| Carga | stdio (1 KB) | un comando | llamadas / tamaños |
+|---|---|---|---|
+| copia de Monkey Island a la flash (la hace el firmware: el truco no la toca) | | | |
+| copia de un `.gwpack` (`plat_blob`, 16 KB) | | | |
+| cambio de sala en un juego SCI (Freddy Pharkas) | | | |
+| escena con voces leídas de la tarjeta | | | |
+
+## Recomendación
+
+No pasarlo a `main` por ahora. Es inofensivo (lo pequeño sigue por stdio y el
+interruptor lo apaga), pero lo que pedía el encargo no está aquí: la copia a la
+flash la hace el firmware y las lecturas SCI son de menos de 1 KB. Antes de
+seguir conviene medir en la consola: una copia de un paquete (`sci.gwpack`) con
+y sin el truco, y probar un búfer de lectura mayor en los ficheros de un juego
+SCI.

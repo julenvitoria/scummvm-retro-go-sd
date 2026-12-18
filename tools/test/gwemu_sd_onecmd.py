@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""
+gwemu (tier 2) check of src/sd_onecmd.c: one card command per read.
+
+Builds an SD image with the firmware's sd_content, out/scummvm.bin, the ONE
+engine image a game needs, /roms/scummvm/<id>.scummvm and the game in
+/scummvm/<id>/, preselects it in /CONFIG, boots gwemu and lets it run. Then:
+
+  - the ScummVM lines of retro-go's log (what was copied, what failed);
+  - the engine image's sd_rd_stats/sd_wr_stats: calls, how many went whole
+    (one command), bytes, and the size histogram;
+  - with --flash-check, every game file the log says was copied to the flash
+    is looked for, byte for byte, in the external flash gwemu leaves behind.
+
+gwemu does NOT model timing: the times it prints say nothing about the
+console. What this proves is that the reads arrive intact and the game runs.
+Run it twice, the second time with a build where SD_ONECMD=0
+(make DIAG=-DSD_ONECMD=0), and compare.
+
+The gwemu side comes from a DosAT checkout (julenvitoria/dosat-retro-go-sd,
+scripts/common: target.py, sdcard.py, retrogo_config.py, rglog.py): --dosat.
+Scratch goes to build/gwemu-test/ and is deleted at the end (--keep keeps it).
+
+    python3 tools/test/gwemu_sd_onecmd.py --fw <firmware build> \\
+        --game /path/to/lure --id lure --engine lure --flash-check
+"""
+import argparse
+import atexit
+import os
+import re
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+
+
+def nm(elf):
+    import subprocess
+    out = subprocess.run(["arm-none-eabi-nm", elf], capture_output=True, text=True).stdout
+    syms = {}
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 3:
+            try:
+                syms[p[2]] = int(p[0], 16)
+            except ValueError:
+                pass
+    return syms
+
+
+HIST = ("<1K", "<4K", "<16K", "<64K", "<256K", ">=256K")
+
+
+def stats(b, syms, name):
+    a = syms.get(name)
+    if a is None:
+        return f"{name}: not in the ELF"
+    w = [b.read_uint32(a + 4 * i) for i in range(11)]
+    calls, whole, lo, hi, cyc = w[:5]
+    hist = ", ".join(f"{h} {n}" for h, n in zip(HIST, w[5:]) if n)
+    return (f"{name}: {calls} calls, {whole} whole, {(hi << 32 | lo) / 1048576:.1f} MB"
+            f" [{hist}]")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--dosat", default=os.path.expanduser("~/DosAT-retro-go-sd"))
+    ap.add_argument("--fw", required=True, help="firmware build dir (qemu_bank1.bin, "
+                    "qemu_bank2.bin, extflash.bin, gw_retro_go.elf); sd_content is beside it")
+    ap.add_argument("--game", required=True, help="the game's folder on the PC")
+    ap.add_argument("--id", required=True, help="the ScummVM game id (the .scummvm file's text)")
+    ap.add_argument("--engine", required=True, help="the engine image, out/scummvm/<engine>.svm")
+    ap.add_argument("--seconds", type=int, default=150, help="how long to let it run")
+    ap.add_argument("--flash-check", action="store_true")
+    ap.add_argument("--keep", action="store_true")
+    args = ap.parse_args()
+
+    sys.path.insert(0, os.path.abspath(args.dosat))
+    from scripts.common.sdcard import QemuSDCardManager, create_image, push_tree
+    from scripts.common.retrogo_config import build as build_config, rom_path
+    from scripts.common.target import GwemuTarget, Image
+    from scripts.common.rglog import firmware_symbols, read_log
+
+    fw = os.path.abspath(args.fw)
+    work = os.path.join(REPO, "build", "gwemu-test")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    if not args.keep:
+        atexit.register(shutil.rmtree, work, True)
+
+    out = os.path.join(REPO, "out")
+    svm = os.path.join(out, "scummvm", args.engine + ".svm")
+    eng_elf = os.path.join(REPO, "build", "arm", "eng", args.engine, "scummvm.elf")
+    for f in (os.path.join(out, "scummvm.bin"), svm, eng_elf):
+        if not os.path.exists(f):
+            sys.exit(f"missing {f}: build first (make)")
+    game_bytes = sum(os.path.getsize(os.path.join(r, f))
+                     for r, _, fs in os.walk(args.game) for f in fs)
+
+    # The card.
+    sd = os.path.join(work, "sd.img")
+    create_image(sd, size_mb=max(128, game_bytes // 1048576 + 96))
+    m = QemuSDCardManager(sd)
+    push_tree(m, os.path.join(os.path.dirname(fw), "sd_content"))
+    for d in ("cores", "cores/scummvm", "roms", "roms/scummvm", "scummvm",
+              f"scummvm/{args.id}", "data"):
+        m.mkdir(d)
+    m.push_file(os.path.join(out, "scummvm.bin"), "cores/scummvm.bin")
+    m.push_file(svm, f"cores/scummvm/{args.engine}.svm")
+    for f in os.listdir(os.path.join(out, "scummvm")):
+        if f.endswith(".dat") or f == "engines.txt":
+            m.push_file(os.path.join(out, "scummvm", f), f"cores/scummvm/{f}")
+    push_tree_to = f"scummvm/{args.id}"
+    for root, dirs, files in os.walk(args.game):
+        rel = os.path.relpath(root, args.game)
+        rd = push_tree_to if rel == "." else push_tree_to + "/" + rel.replace(os.sep, "/")
+        m.mkdir(rd)
+        for f in sorted(files):
+            m.push_file(os.path.join(root, f), f"{rd}/{f}")
+    rom = os.path.join(work, f"{args.id}.scummvm")
+    with open(rom, "w") as fh:
+        fh.write(args.id)
+    m.push_file(rom, f"roms/scummvm/{args.id}.scummvm")
+    cfg = os.path.join(work, "CONFIG")
+    with open(cfg, "wb") as fh:
+        fh.write(build_config(startup_file=rom_path("scummvm", f"{args.id}.scummvm")))
+    m.push_file(cfg, "CONFIG")
+
+    # The run: no quit in the timeline, the script stops gwemu.
+    tl = os.path.join(work, "boot.tl")
+    with open(tl, "w") as fh:
+        fh.write("4.0  press a\n5.0  press a\n")
+    fsyms = firmware_symbols(os.path.join(fw, "gw_retro_go.elf"))
+    esyms = nm(eng_elf)
+    t = GwemuTarget(Image(bank1=os.path.join(fw, "qemu_bank1.bin"),
+                          bank2=os.path.join(fw, "qemu_bank2.bin"),
+                          extflash=os.path.join(fw, "extflash.bin"),
+                          sdcard=sd, elf=eng_elf, intflash_bank=1),
+                    timeline=tl, keep_temp=args.keep)
+    flash = os.path.join(work, "extflash.out")
+    if args.flash_check:
+        t.flash_out = flash
+    log = ""
+    try:
+        t.start()
+        b = t.backend
+        t0 = time.time()
+        while time.time() - t0 < args.seconds:
+            time.sleep(5)
+            log = read_log(b, fsyms, 65536) or log
+            if re.search(r"ScummVM: .*(error|cannot|no room)", log, re.I):
+                break
+        log = read_log(b, fsyms, 65536) or log
+        on = b.read_uint32(esyms["sd_onecmd"]) & 0xFF if "sd_onecmd" in esyms else None
+        rd = stats(b, esyms, "sd_rd_stats")
+        wr = stats(b, esyms, "sd_wr_stats")
+    finally:
+        t.stop()
+
+    lines = [l for l in log.splitlines() if "ScummVM" in l]
+    tail = log.splitlines()
+    i = max((k for k, l in enumerate(tail) if "ScummVM loader" in l), default=0)
+    print("\n".join("  | " + l for l in tail[i:][-60:]))
+    print(f"sd_onecmd = {on}")
+    print(rd)
+    print(wr)
+    ok = bool(lines) and not any(re.search(r"cannot open|error|stopped \(exit|assert|abort", l, re.I)
+                                 for l in tail[i:])
+
+    if args.flash_check:
+        copied = re.findall(r"ScummVM: copying (\S+) to the flash", log)
+        if not copied:
+            print("FAIL: no file was copied to the flash in the time given")
+            ok = False
+        with open(flash, "rb") as fh:
+            img = fh.read()
+        for p in copied:
+            local = os.path.join(args.game, os.path.relpath(p, f"/scummvm/{args.id}"))
+            if not os.path.exists(local):
+                print(f"  ? {p}: not found on the PC as {local}")
+                continue
+            data = open(local, "rb").read()
+            at = img.find(data[:4096])
+            good = at >= 0 and img[at:at + len(data)] == data
+            # A copy cut short by --seconds is not a failure of the reads.
+            print(f"  {'ok  ' if good else 'DIFF'} {p} ({len(data)} B)"
+                  + (f" at flash +0x{at:x}" if at >= 0 else " not found"))
+            if not good and p == copied[-1] and not re.search(
+                    r"copied 100%", log.split(f"copying {p}")[-1]):
+                print("       (the last copy had not finished)")
+                continue
+            ok = ok and good
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
