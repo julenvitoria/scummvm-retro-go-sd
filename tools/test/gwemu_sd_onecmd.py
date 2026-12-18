@@ -101,7 +101,9 @@ def main():
 
     # The card.
     sd = os.path.join(work, "sd.img")
-    create_image(sd, size_mb=max(128, game_bytes // 1048576 + 96))
+    # gwemu takes only a power-of-2 card size (128 MB, 256 MB, 1 GB...)
+    need_mb = max(128, game_bytes // 1048576 + 96)
+    create_image(sd, size_mb=1 << (need_mb - 1).bit_length())
     m = QemuSDCardManager(sd)
     push_tree(m, os.path.join(os.path.dirname(fw), "sd_content"))
     for d in ("cores", "cores/scummvm", "roms", "roms/scummvm", "scummvm",

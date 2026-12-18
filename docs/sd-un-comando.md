@@ -67,12 +67,41 @@ Lo que salió (2026-12-18, con juegos de la copia de la tarjeta, solo lectura):
   comprobó byte a byte lecturas y escrituras enteras (copia de 2 MB, CRC32 y
   zip).
 
-**Los dos juegos se quedan sin memoria en esta compilación.** Lure: heap de
-872 KB, "out of memory" y un assert en `GUI::Debugger::registerCmd`. King's
-Quest V: heap de 859 KB, "Resource too big" y el depurador. Lo único que hace
-este cambio en memoria es añadir unos 100 bytes, y el fallo llega antes de
-cualquier lectura grande. Seguramente viene del mismo desajuste del submódulo
-(abajo); `docs/lure-memory.md` hablaba de 886 KB.
+**Aquellos dos juegos se quedaban sin memoria** (Lure: heap de 872 KB, "out of
+memory"; King's Quest V: "Resource too big"), pero era la compilación sin el
+parche (abajo).
+
+**Repetido con el parche aplicado (2026-12-18, clon limpio en `857c1ce`, 19
+motores; 60 s de gwemu por prueba, con `SD_ONECMD` 1 y 0):**
+
+| Juego | `sd_onecmd` | Qué pasa en 60 s | `sd_rd_stats` |
+|---|---|---|---|
+| Lure | 1 | arranca el motor (heap 871 KB), sin quedarse sin memoria | 5 llamadas, todas < 1 KB |
+| Lure | 0 | igual | 5 llamadas, todas < 1 KB |
+| King's Quest V | 1 | arranca y empieza a copiar `sci.gwpack` (13,5 MB) a la flash | 10.445 llamadas: 10.364 < 1 KB, **81 enteras** de 1–64 KB; 1,4 MB |
+| King's Quest V | 0 | igual | 10.408 llamadas: 10.364 < 1 KB, 44 de 1–64 KB (por stdio); 0,8 MB |
+| Day of the Tentacle | 1 | arranca el motor; en 60 s no pasa de la carga inicial | 2 llamadas, < 1 KB |
+
+- Ya no se quedan sin memoria: Lure, King's Quest V y Day of the Tentacle
+  arrancan el motor.
+- La copia del `.gwpack` a la flash **sí** pasa por `plat_fread()`, en trozos
+  de 16 KB, y con el truco cada trozo va en UN comando (las 81 "enteras"). La
+  copia de los ficheros sueltos es la del firmware (arriba). En 60 s
+  ninguna de las dos copias termina, así que `--flash-check` solo ve la parte
+  copiada.
+- Que con el truco se lean más bytes en los mismos 60 s no es una medida:
+  gwemu no simula los tiempos de la tarjeta. Solo indica que hay menos trabajo
+  por trozo. El tiempo de verdad hay que medirlo en la consola.
+- Lure se arranca con sus ficheros ya marcados como copiados en la flash de
+  gwemu ("5 in external flash"), así que `--flash-check` no tiene nada que
+  comprobar ("FAIL: no file was copied"). No es un fallo del juego.
+- El guion creaba la tarjeta del tamaño justo (571 MB con Day of the
+  Tentacle) y gwemu solo acepta potencias de 2: ahora redondea hacia arriba.
+- Pendiente en gwemu:
+  - crear un paquete: los juegos de prueba ya traen su `.gwpack`, y habría que
+    arrancar uno sin él;
+  - llegar a las voces de Day of the Tentacle;
+  - en los dos casos hacen falta más de 60 s.
 
 ## Un problema aparte, de antes de este cambio (resuelto)
 
@@ -96,8 +125,8 @@ es el tamaño probado allí. Es el mismo módulo que el del File Manager.
 
 ## Medido en la consola
 
-En ScummVM, nada todavía. Con esta compilación los juegos se quedan sin memoria
-(arriba), así que una medida no diría nada del truco. El mismo módulo sí está
+En ScummVM, nada todavía. Con el parche aplicado los juegos ya arrancan en
+gwemu (arriba), así que se puede medir. El mismo módulo sí está
 medido en la consola en el File Manager (2026-12-18, fichero de 8 MB): copiar
 pasa de 0,24 a 0,72 MB/s, leer de 1,70 a 2,98 MB/s, y los datos salen
 idénticos. Pendiente, con un ScummVM que arranque los juegos, cada medida con
