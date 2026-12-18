@@ -74,14 +74,18 @@ este cambio en memoria es añadir unos 100 bytes, y el fallo llega antes de
 cualquier lectura grande. Seguramente viene del mismo desajuste del submódulo
 (abajo); `docs/lure-memory.md` hablaba de 886 KB.
 
-## Un problema aparte, de antes de este cambio
+## Un problema aparte, de antes de este cambio (resuelto)
 
-Un clon nuevo de `main` con el submódulo en el commit que fija el repo
-(`24e1cad`) no enlaza los motores `scumm`, `gob`, `cge` y `sword1`: faltan
-`Scumm::MortimerEngine`, `Scumm::InsaneRebel1/2`, `Gob::SaveLoad_v6/v7`...
-Ese ScummVM tiene ficheros que `config/sources.txt` no lista. Pasa igual sin
-este cambio. Probablemente tu copia local del submódulo está en otro commit:
-conviene fijar en el repo el que usas de verdad.
+Un clon nuevo no enlazaba los motores `scumm`, `gob`, `cge` y `sword1` (faltaban
+`Scumm::MortimerEngine`, `InsaneRebel1/2`, `Gob::SaveLoad_v6/v7`...) y Lure y King's Quest V
+se quedaban sin memoria. No era el commit del submódulo (`24e1cad` es el de siempre): era
+`patches/scummvm-slim.patch` sin aplicar. El Makefile lo aplicaba una vez y dejaba la marca
+`build/.svm_patched`; si el submódulo se reiniciaba después, la marca seguía y se compilaba
+ScummVM sin el parche, que es el que quita Rebel Assault y Mortimer y aplica los recortes de
+memoria `GW_*_SLIM`. Reproducido con el submódulo reiniciado: los mismos errores de enlace.
+Ahora el Makefile comprueba el parche en cada `make` (y que `scummvm/` esté en el commit que
+fija el repo). Los fallos de memoria de Lure y King's Quest V en gwemu hay que repetirlos con
+una compilación con el parche.
 
 ## Las escrituras van en piezas de 4 KB
 
