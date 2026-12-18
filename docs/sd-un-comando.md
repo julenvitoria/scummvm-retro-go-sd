@@ -83,14 +83,24 @@ Ese ScummVM tiene ficheros que `config/sources.txt` no lista. Pasa igual sin
 este cambio. Probablemente tu copia local del submódulo está en otro commit:
 conviene fijar en el repo el que usas de verdad.
 
+## Las escrituras van en piezas de 4 KB
+
+Una lectura grande sigue siendo UN comando; una escritura grande va en piezas
+de 4 KB (`SD_WR_PIECE`). En DosAT, un guardado escrito en piezas de 32 KB
+rompió Doom al cargarlo en la consola (2026-12-18) y el mismo en 4 KB no; 4 KB
+es el tamaño probado allí. Es el mismo módulo que el del File Manager.
+
 ## Medido en la consola
 
-TODAVÍA NO: hace falta la consola. Pendiente (pasos 1 y 4 del encargo), cada
-carga con `sd_onecmd` = 1 y 0:
+En ScummVM, nada todavía. Con esta compilación los juegos se quedan sin memoria
+(arriba), así que una medida no diría nada del truco. El mismo módulo sí está
+medido en la consola en el File Manager (2026-12-18, fichero de 8 MB): copiar
+pasa de 0,24 a 0,72 MB/s, leer de 1,70 a 2,98 MB/s, y los datos salen
+idénticos. Pendiente, con un ScummVM que arranque los juegos, cada medida con
+`SD_ONECMD` = 1 y 0:
 
 | Carga | stdio (1 KB) | un comando | llamadas / tamaños |
 |---|---|---|---|
-| copia de Monkey Island a la flash (la hace el firmware: el truco no la toca) | | | |
 | copia de un `.gwpack` (`plat_blob`, 16 KB) | | | |
 | cambio de sala en un juego SCI (Freddy Pharkas) | | | |
 | escena con voces leídas de la tarjeta | | | |
