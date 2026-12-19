@@ -2690,15 +2690,16 @@ index 6784cf39c07..aacbdfc9ac1 100644
  	Common::SeekableReadStream *open(const Common::Path &filename);
  
 diff --git a/engines/drascula/graphics.cpp b/engines/drascula/graphics.cpp
-index d39d58f6f07..8dd906bcb93 100644
+index d39d58f6f07..1432ebb007b 100644
 --- a/engines/drascula/graphics.cpp
 +++ b/engines/drascula/graphics.cpp
-@@ -28,8 +28,44 @@
+@@ -28,9 +28,53 @@
  
  #include "backends/keymapper/keymapper.h"
  
 +#ifdef GW_DRASCULA_SLIM
 +void gwAdoptable(const byte *lo, const byte *hi);	// src/gw_system.cpp
++bool gwReleaseScreenCopy();
 +#endif
 +
  namespace Drascula {
@@ -2736,9 +2737,17 @@ index d39d58f6f07..8dd906bcb93 100644
 +#endif
 +
  void DrasculaEngine::allocMemory() {
++#ifdef GW_DRASCULA_SLIM
++	// Game & Watch: the backend's copy of the screen goes first. It is not needed (the backend
++	// shows screenSurface itself, gwAdoptable below), and its 64 KB is the room the last of the
++	// nine screens needs: with it still there the game ran out of memory at its start once the
++	// resident image grew by a kilobyte (v1.0.0)
++	gwReleaseScreenCopy();
++#endif
  	// FIXME: decodeOffset writes beyond 64000, so this
  	// buffer has been initialized to 64256 bytes (like
-@@ -55,9 +91,16 @@ void DrasculaEngine::allocMemory() {
+ 	// the original did with the MiVideoSSN buffer)
+@@ -55,9 +99,16 @@ void DrasculaEngine::allocMemory() {
  	mouseCursor = (byte *)malloc(OBJWIDTH * OBJHEIGHT);
  	assert(mouseCursor);
  	cursorSurface = (byte *)malloc(64000);
@@ -2755,7 +2764,7 @@ index d39d58f6f07..8dd906bcb93 100644
  	free(screenSurface);
  	free(bgSurface);
  	free(backSurface);
-@@ -107,6 +150,31 @@ void DrasculaEngine::loadPic(const char *NamePcc, byte *targetSurface, int color
+@@ -107,6 +158,31 @@ void DrasculaEngine::loadPic(const char *NamePcc, byte *targetSurface, int color
  		error("missing game data %s %c", NamePcc, 7);
  
  	dataSize = stream->size() - 128 - (256 * 3);
@@ -2787,7 +2796,7 @@ index d39d58f6f07..8dd906bcb93 100644
  	pcxData = (byte *)malloc(dataSize);
  
  	stream->seek(128, SEEK_SET);
-@@ -128,6 +196,64 @@ void DrasculaEngine::loadPic(const char *NamePcc, byte *targetSurface, int color
+@@ -128,6 +204,64 @@ void DrasculaEngine::loadPic(const char *NamePcc, byte *targetSurface, int color
  
  void DrasculaEngine::showFrame(Common::SeekableReadStream *stream, bool firstFrame) {
  	int dataSize = stream->readSint32LE();
@@ -2852,7 +2861,7 @@ index d39d58f6f07..8dd906bcb93 100644
  	byte *pcxData = (byte *)malloc(dataSize);
  	stream->read(pcxData, dataSize);
  
-@@ -581,6 +707,7 @@ void DrasculaEngine::playFLI(const char *filefli, int vel) {
+@@ -581,6 +715,7 @@ void DrasculaEngine::playFLI(const char *filefli, int vel) {
  	delete stream;
  }
  
@@ -2860,7 +2869,7 @@ index d39d58f6f07..8dd906bcb93 100644
  int DrasculaEngine::playFrameSSN(Common::SeekableReadStream *stream) {
  	int Exit = 0;
  	uint32 length;
-@@ -601,6 +728,48 @@ int DrasculaEngine::playFrameSSN(Common::SeekableReadStream *stream) {
+@@ -601,6 +736,48 @@ int DrasculaEngine::playFrameSSN(Common::SeekableReadStream *stream) {
  	case kFrameInit: {
  		byte CMP = stream->readByte();
  		length = stream->readUint32LE();
