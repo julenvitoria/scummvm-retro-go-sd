@@ -481,12 +481,12 @@ uint32_t plat_fwrite(const void *buf, uint32_t n, void *f) { return (uint32_t)fw
 bool plat_fseek(void *f, int32_t off, int whence) { return fseek(f, off, whence) == 0; }
 int32_t plat_ftell(void *f) { return (int32_t)ftell(f); }
 void plat_fclose(void *f) { for (int i = 0; i < 8; i++) if (g_win[i].f == f) g_win[i].f = NULL; fclose(f); }
-/* The read-ahead buffer (src/sd_onecmd.h: sd_rdbuf): here SVM_RDBUF=<bytes> in the environment,
+/* The read-ahead buffer (src/sd_onecmd.h: sd_rdbuf): here SVM_RDBUF=<bytes> in the environment (1024 when unset, 0 = off),
    so that host-gwheap counts its memory as the console would */
 uint32_t plat_frdbuf_size(void)
 {
 	static long n = -1;
-	if (n < 0) { const char *e = getenv("SVM_RDBUF"); n = e ? atol(e) : 0; if (n < 512 || n > (256 << 10)) n = 0; }
+	if (n < 0) { const char *e = getenv("SVM_RDBUF"); n = e ? atol(e) : 1024; if (n < 512 || n > (256 << 10)) n = 0; }   /* 1024: SD_RDBUF */
 	return (uint32_t)n;
 }
 

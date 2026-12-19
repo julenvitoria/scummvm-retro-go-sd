@@ -75,6 +75,9 @@ def main():
     ap.add_argument("--game", required=True, help="the game's folder on the PC")
     ap.add_argument("--id", required=True, help="the ScummVM game id (the .scummvm file's text)")
     ap.add_argument("--engine", required=True, help="the engine image, out/scummvm/<engine>.svm")
+    ap.add_argument("--image", metavar="SVM", help="another engine image than out/scummvm/<engine>.svm "
+                    "(with --elf: its ELF), e.g. a copy of a build with SD_ONECMD=0")
+    ap.add_argument("--elf", metavar="ELF", help="the ELF of --image")
     ap.add_argument("--seconds", type=int, default=150, help="how long to let it run")
     ap.add_argument("--flash-check", action="store_true")
     ap.add_argument("--keep", action="store_true")
@@ -97,15 +100,15 @@ def main():
     from scripts.common.rglog import firmware_symbols, read_log
 
     fw = os.path.abspath(args.fw)
-    work = os.path.join(REPO, "build", "gwemu-test")
+    work = os.path.join(REPO, "build", "gwemu-test" + os.environ.get("GWEMU_TEST_TAG", ""))
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     if not args.keep:
         atexit.register(shutil.rmtree, work, True)
 
     out = os.path.join(REPO, "out")
-    svm = os.path.join(out, "scummvm", args.engine + ".svm")
-    eng_elf = os.path.join(REPO, "build", "arm", "eng", args.engine, "scummvm.elf")
+    svm = args.image or os.path.join(out, "scummvm", args.engine + ".svm")
+    eng_elf = args.elf or os.path.join(REPO, "build", "arm", "eng", args.engine, "scummvm.elf")
     for f in (os.path.join(out, "scummvm.bin"), svm, eng_elf):
         if not os.path.exists(f):
             sys.exit(f"missing {f}: build first (make)")
@@ -168,6 +171,8 @@ def main():
     flash = os.path.join(work, "extflash.out")
     if args.flash_check:
         t.flash_out = flash
+    if args.pull:
+        t.card_out = sd             # gwemu writes to its own copy of the card, deleted at stop()
     log = ""
     try:
         t.start()

@@ -35,17 +35,18 @@ extern volatile uint8_t sd_onecmd;
 extern volatile uint8_t sd_onecmd_mount;  /* 0 not known yet, 1 SPI1 (whole writes), 2 other (stdio writes) */
 
 /* A read-ahead buffer for the game files read from the card (GWCardFile in
-   src/gw_system.cpp: one per open file, at most 3-4), in bytes: 0 (the
-   default, SD_RDBUF=0) = off, every read goes to stdio as it comes. When on, a
-   read smaller than it is served from the buffer, refilled with ONE read of
-   sd_rdbuf bytes (one card command, through sd_fread) where it misses: fewer
-   calls AND fewer card commands for the runs of tiny reads SCI makes (making
-   sci.gwpack: millions of 1-byte reads). Reads that jump about may cost more:
-   each miss reads a whole buffer. Core heap, taken when a file is first read
-   and given back when it closes; set it with the probe (tools/test/sd_stats.py)
-   to measure, and it applies from the next read. */
+   src/gw_system.cpp: one per open file, at most 3-4), in bytes; 0 = off, every
+   read goes to stdio as it comes. A read smaller than it is served from the
+   buffer, refilled with ONE read of sd_rdbuf bytes (one card command, through
+   sd_fread) where it misses: the runs of tiny reads SCI makes stop crossing into
+   the firmware one by one. Making King's Quest V's sci.gwpack (8.5 million reads
+   of a few bytes) on the console: reading 15.2 s -> 8.9 s with 1 KB, and 2 or 4 KB
+   are no faster (docs/sd-un-comando.md). Core heap, taken when a file is first
+   read and given back when it closes (without memory for it, reads go as before);
+   the probe changes it in a running engine (tools/test/sd_stats.py), from the next
+   read on. */
 #ifndef SD_RDBUF
-#define SD_RDBUF 0
+#define SD_RDBUF 1024
 #endif
 extern volatile uint32_t sd_rdbuf;
 

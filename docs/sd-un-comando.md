@@ -31,7 +31,10 @@ y es el mismo fichero que en la rama `sd-un-comando` del File Manager:
 | `src/sd_onecmd.c`, `.h` | el módulo; `sd_onecmd` (interruptor en marcha, por defecto `SD_ONECMD`=1), `sd_rd_stats`/`sd_wr_stats` (llamadas, enteras, bytes, ciclos/256, tamaños) |
 | `src/platform_core.c` | `plat_fread()` y `plat_fwrite()` pasan por `sd_fread`/`sd_fwrite`: todas las lecturas de la tarjeta del núcleo |
 | `Makefile` | `sd_onecmd.o` en el cargador y en cada imagen de motor |
-| `tools/test/gwemu_sd_onecmd.py` | la prueba de gwemu |
+| `src/gw_system.cpp` | `GWCardFile::readAt()`: el búfer de lectura (`sd_rdbuf`) de cada fichero del juego abierto |
+| `src/platform_host.c` | en el PC: `SVM_RDBUF` (el búfer) y `SVM_RDSTATS` (cuenta las lecturas y modela los comandos) |
+| `tools/test/gwemu_sd_onecmd.py` | la prueba de gwemu (`--skip`, `--until`, `--pull`, `--set`, `--image`/`--elf`) |
+| `tools/test/sd_stats.py` | las medidas en la consola: leer y poner a cero los contadores, cambiar `sd_onecmd` y `sd_rdbuf` en marcha |
 
 Cada imagen de motor lleva su propia copia de `sd_onecmd` y de los contadores:
 la sonda debe usar los símbolos del ELF del motor que está corriendo
@@ -111,12 +114,12 @@ trozos de unos pocos bytes: **8,48 millones de llamadas a `plat_fread`** para
 pero cada llamada sigue cruzando al firmware. `sd_onecmd` no lo cambia: solo
 actúa en lecturas de 1 KB o más.
 
-`sd_rdbuf` (en `src/sd_onecmd.h`, por defecto 0 = apagado) da a cada fichero
+`sd_rdbuf` (en `src/sd_onecmd.h`; por defecto 1 KB desde las medidas de la consola, 0 = apagado) da a cada fichero
 abierto de `GWCardFile` (`src/gw_system.cpp`, como mucho 3 a la vez; 4 con
 Broken Sword II) un búfer de esa cantidad de bytes: una lectura más pequeña que
 él se sirve de él o lo llena con UNA lectura desde donde se pide. Se cambia en
 marcha con la sonda (`tools/test/sd_stats.py set sd_rdbuf=2048`), o al compilar
-(`DIAG=-DSD_RDBUF=2048`). Si no hay memoria para él, se lee como antes.
+(`DIAG=-DSD_RDBUF=2048`; `DIAG=-DSD_RDBUF=0` lo apaga). Si no hay memoria para él, se lee como antes.
 
 **En el PC** (`make host-gwheap`, con el heap de la consola; `GW_NOMAP=resource`
 para que los ficheros se lean "de la tarjeta" y no de memoria; `SVM_RDBUF=<bytes>`;
@@ -157,9 +160,21 @@ tiempos, solo cuánto avanza):
 | `SD_ONECMD=2` | 16 KB | 30 % | 889 llamadas, todas enteras de 16 KB; 13,9 MB |
 | `SD_ONECMD=2` | 2 KB | 80 % | 5.789 llamadas, 5.689 enteras de 2 KB; 11,2 MB |
 
-En ninguno se llega a terminar el paquete, así que en gwemu no está comparado
-byte a byte (en el PC sí, arriba). En gwemu pesan los bytes que pasan por la
-tarjeta simulada, no las llamadas: no dice nada del tiempo en la consola.
+Con 15 minutos de margen (2026-12-19, búfer de 2 KB en los dos):
+
+| motor | qué pasa | `sd_rd_stats` | paquete |
+|---|---|---|---|
+| `SD_ONECMD=0` | hecho en 551 s | 6.168 llamadas, 0 enteras; 12,1 MB | **idéntico** al de la tarjeta |
+| `SD_ONECMD=2` | hecho en 621 s la primera vez (sin sacarlo: el guion leía la tarjeta antes de que gwemu la copiara, ya corregido); luego, con el PC cargado, 15 min no bastaron (97 %) | 6.125 de 6.181 enteras; 12,0 MB | sin comparar en gwemu |
+
+Con el cambio, el paquete sí está comparado en la consola (abajo): idéntico. En
+gwemu pesan los bytes que pasan por la tarjeta simulada, no las llamadas: no
+dice nada del tiempo en la consola.
+
+Con el búfer de 1 KB por defecto, 60 s de gwemu (2026-12-19): Monkey Island y
+Lure arrancan su motor (7 y 5 lecturas pequeñas) y King's Quest V empieza a
+copiar su `sci.gwpack` a la flash (208 de 230 lecturas enteras). Sin errores en
+ninguno.
 
 ## Un problema aparte, de antes de este cambio (resuelto)
 
@@ -183,24 +198,59 @@ es el tamaño probado allí. Es el mismo módulo que el del File Manager.
 
 ## Medido en la consola
 
-En ScummVM, nada todavía. Con el parche aplicado los juegos ya arrancan en
-gwemu (arriba), así que se puede medir. El mismo módulo sí está
-medido en la consola en el File Manager (2026-12-18, fichero de 8 MB): copiar
-pasa de 0,24 a 0,72 MB/s, leer de 1,70 a 2,98 MB/s, y los datos salen
-idénticos. Pendiente, con un ScummVM que arranque los juegos, cada medida con
-`SD_ONECMD` = 1 y 0:
+2026-12-19, 11:20–11:36, la consola del dueño con su tarjeta. Solo se cambió
+`/cores/scummvm/sci.svm` (por el de esta rama, `SD_ONECMD`=1 y `sd_rdbuf`=0; el
+cargador era el mismo) y la `/CONFIG` (arrancar King's Quest V, brillo 8 y volumen 4). Al
+terminar se devolvieron los dos ficheros tal como estaban, releídos iguales.
+Guion: borrar `/scummvm/kq5/sci.gwpack` por la sonda, reiniciar, esperar al
+motor (sus contadores a cero y creciendo), poner los interruptores con
+`sd_stats.set_var` y leer los contadores cada 2 s hasta que dejan de leer. Los
+tiempos de lectura y de escritura son los de los contadores (ciclos de CPU a
+280 MHz dentro de `plat_fread`/`plat_fwrite`). El total es el reloj del PC, con ±2 s.
 
-| Carga | stdio (1 KB) | un comando | llamadas / tamaños |
-|---|---|---|---|
-| copia de un `.gwpack` (`plat_blob`, 16 KB) | | | |
-| cambio de sala en un juego SCI (Freddy Pharkas) | | | |
-| escena con voces leídas de la tarjeta | | | |
+**Hacer el `sci.gwpack` de King's Quest V** (13,2 MB escritos; 1.219 recursos):
+
+| `sd_onecmd` | `sd_rdbuf` | total | leer | escribir | llamadas de lectura |
+|---|---|---|---|---|---|
+| 1 | 0 (rama sin búfer) | 72 s | 15,2 s | 26,5 s | 8.478.929 |
+| 0 | 0 (como `main`) | 90 s | 14,3 s* | 48,6 s | 8.478.929 |
+| 1 | 1 KB | **56 s** | **8,9 s** | 27,8 s | 20.685 |
+| 1 | 2 KB | 58 s | 9,3 s | 28,0 s | 43.941 |
+| 0 | 2 KB | 70 s | 9,5 s | 40,8 s | 6.362 |
+| 1 | 4 KB | 54 s | 9,1 s | 26,2 s | 46.894 |
+
+(*) En esa pasada los interruptores llegaron tarde: el motor ya había hecho
+119.675 lecturas. En las demás, entre 146 y 42.851 de 8,5 millones; el grueso de
+cada pasada va con los interruptores puestos.
+
+- **Escribir en un comando** (`sd_onecmd`): 48,6 s → 26,5 s (o 40,8 → 28,0 s con
+  búfer). Es lo que más ahorra: unos 13–22 s por paquete.
+- **El búfer de lectura**: 15,2 s → 8,9 s leyendo (de 8,5 millones de llamadas
+  a 20.685). Entre 1, 2 y 4 KB no hay diferencia que se vea (8,9–9,3 s): 1 KB
+  basta y lee menos de más (10 MB frente a 16 MB con 4 KB).
+- Juntos: **90 s → 56 s** para hacer el paquete. El resto (unos 20 s) es la CPU:
+  descomprimir y parchear los recursos.
+- El paquete que dejó la consola (la última pasada, 1:4096) es **idéntico** byte
+  a byte al que había (13.866.616 B).
+
+**Copiar el `sci.gwpack` a la flash** (`plat_blob`, trozos de 16 KB): al arrancar,
+la flash no lo tenía y se copió con `sd_onecmd`=1: 846 lecturas enteras de 16 KB,
+13,2 MB en 4,8 s dentro de `plat_fread` (2,78 MB/s). La misma copia por stdio no
+se pudo medir: la flash ya lo tenía y para forzarla habría que borrar la caché
+de la flash.
 
 ## Recomendación
 
-No pasarlo a `main` por ahora. Es inofensivo (lo pequeño sigue por stdio y el
-interruptor lo apaga), pero lo que pedía el encargo no está aquí: la copia a la
-flash la hace el firmware y las lecturas SCI son de menos de 1 KB. Antes de
-seguir conviene medir en la consola: una copia de un paquete (`sci.gwpack`) con
-y sin el truco, y probar un búfer de lectura mayor en los ficheros de un juego
-SCI.
+Pasarlo a `main`, con el búfer de 1 KB puesto por defecto (`SD_RDBUF`=1024):
+
+- Hacer el paquete de un juego SCI pasa de 90 s a 56 s en la consola, y el
+  paquete sale idéntico (consola, PC y gwemu).
+- La memoria: como mucho 3 búferes de 1 KB (4 con Broken Sword II), y si no hay
+  memoria se lee como antes.
+- Lo pequeño sigue por stdio, las escrituras van en piezas de 4 KB (lo probado
+  en DosAT), y los dos interruptores se pueden apagar con la sonda.
+
+Falta medir lo que no se tocó hoy: un cambio de sala en un juego SCI (Freddy
+Pharkas) y las voces leídas de la tarjeta (DOTT, Sam & Max, Broken Sword).
+Antes de pasarlo a `main`, conviene jugar un rato a Monkey Island, Lure y King's
+Quest V con la compilación final.
