@@ -300,6 +300,17 @@ Pasarlo a `main`, con el búfer de 1 KB puesto por defecto (`SD_RDBUF`=1024):
   la flash.
 - Con el volumen a 0 ScummVM no se frena.
 
-No se ha jugado con los botones: en la consola solo han corrido las
-introducciones (King's Quest V, Freddy Pharkas, Day of the Tentacle y Monkey Island)
-y en gwemu el arranque de Monkey Island, Lure y King's Quest V, sin fallos.
+**Partida con botones en la consola** (2026-12-19, 13:50–14:05; motores de esta
+rama, búfer de 1 KB; botones por la entrada remota y capturas de la pantalla por la
+sonda):
+
+- Monkey Island: arranca, la introducción y el cambio de escena al muelle, Guybrush
+  anda, se guarda en una ranura libre y se carga esa partida (vuelve a donde estaba).
+  La partida de prueba se borró después; las del dueño no se tocaron.
+- Freddy Pharkas: el logo, el título, cargar una partida del dueño (solo leerla) y
+  andar por la escena. No se encontró a tiempo una salida a otra sala.
+- Day of the Tentacle: la introducción con voces y subtítulos, el vestíbulo con
+  sus verbos y su inventario, y Bernard anda y responde a los verbos.
+
+Ningún fallo, cuelgue ni imagen rota. En gwemu arrancan también Monkey Island, Lure y
+King's Quest V.
