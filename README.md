@@ -8,30 +8,30 @@ Version 1.4.1 and earlier cannot load cores from `/cores/`.
 
 No games are included, nor will they be: bring your own.
 
-## Current version: v1.0.1
+## Current version: v1.0.2
 
 | File | Engine | Version / id |
 |---|---|---|
 | `/cores/scummvm.bin` | loader | `L4` |
-| `/cores/scummvm/agos.svm` | agos | `22A566C6` |
-| `/cores/scummvm/cge.svm` | cge | `BB4F9BB0` |
-| `/cores/scummvm/cine.svm` | cine | `63CFDC78` |
-| `/cores/scummvm/cruise.svm` | cruise | `ABBAA51B` |
-| `/cores/scummvm/drascula.svm` | drascula | `0575FACF` |
-| `/cores/scummvm/dreamweb.svm` | dreamweb | `68445FD9` |
-| `/cores/scummvm/gob.svm` | gob | `2EE47D4A` |
-| `/cores/scummvm/kyra.svm` | kyra | `7B208BF1` |
-| `/cores/scummvm/lure.svm` | lure | `3B06F170` |
-| `/cores/scummvm/neverhood.svm` | neverhood | `EF8DCB09` |
-| `/cores/scummvm/queen.svm` | queen | `64E53505` |
-| `/cores/scummvm/saga.svm` | saga | `033BBFED` |
-| `/cores/scummvm/sci.svm` | sci | `D3E2CEA4` |
-| `/cores/scummvm/scumm.svm` | scumm | `21676E9B` |
-| `/cores/scummvm/sky.svm` | sky | `A9FBD67C` |
-| `/cores/scummvm/sword1.svm` | sword1 | `642F6BAC` |
-| `/cores/scummvm/sword2.svm` | sword2 | `49177E57` |
-| `/cores/scummvm/teenagent.svm` | teenagent | `DE4427D3` |
-| `/cores/scummvm/touche.svm` | touche | `6BC33FFE` |
+| `/cores/scummvm/agos.svm` | agos | `1D2895C4` |
+| `/cores/scummvm/cge.svm` | cge | `A0673EBD` |
+| `/cores/scummvm/cine.svm` | cine | `828CAC98` |
+| `/cores/scummvm/cruise.svm` | cruise | `C00A3341` |
+| `/cores/scummvm/drascula.svm` | drascula | `C4AC4A0F` |
+| `/cores/scummvm/dreamweb.svm` | dreamweb | `2851C0A3` |
+| `/cores/scummvm/gob.svm` | gob | `445D2E28` |
+| `/cores/scummvm/kyra.svm` | kyra | `60A27744` |
+| `/cores/scummvm/lure.svm` | lure | `9120A613` |
+| `/cores/scummvm/neverhood.svm` | neverhood | `C41FB79B` |
+| `/cores/scummvm/queen.svm` | queen | `BEC4686B` |
+| `/cores/scummvm/saga.svm` | saga | `F57886B2` |
+| `/cores/scummvm/sci.svm` | sci | `31C3041F` |
+| `/cores/scummvm/scumm.svm` | scumm | `19E0DE8F` |
+| `/cores/scummvm/sky.svm` | sky | `E1723CCE` |
+| `/cores/scummvm/sword1.svm` | sword1 | `767A2D02` |
+| `/cores/scummvm/sword2.svm` | sword2 | `261B4F1E` |
+| `/cores/scummvm/teenagent.svm` | teenagent | `2D89BA5D` |
+| `/cores/scummvm/touche.svm` | touche | `471F9154` |
 | `/cores/scummvm/drascula.dat` | ScummVM data | `-` |
 | `/cores/scummvm/kyra.dat` | ScummVM data | `-` |
 | `/cores/scummvm/lure.dat` | ScummVM data | `-` |
@@ -371,7 +371,7 @@ Pharkas…
   (`.v56`, `.p56`, `.scr`, `.msg`…) are loaded over the game's and break it: a garbled screen
   and "Access violation" when entering some room.
 - The first launch shows "Preparing the game (only once)": it writes `sci.gwpack` into the
-  game's folder, then copies it to the flash. **Do not delete `sci.gwpack`**: the copy in the
+  game's folder (about a minute for King's Quest V), then copies it to the flash. **Do not delete `sci.gwpack`**: the copy in the
   flash is checked against it every time (and made again if something overwrote it). If it is
   deleted it is just made again, which takes a while.
 - The game's files are read from the card; voices and music on CD versions are streamed.
