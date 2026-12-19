@@ -34,6 +34,21 @@
 extern volatile uint8_t sd_onecmd;
 extern volatile uint8_t sd_onecmd_mount;  /* 0 not known yet, 1 SPI1 (whole writes), 2 other (stdio writes) */
 
+/* A read-ahead buffer for the game files read from the card (GWCardFile in
+   src/gw_system.cpp: one per open file, at most 3-4), in bytes: 0 (the
+   default, SD_RDBUF=0) = off, every read goes to stdio as it comes. When on, a
+   read smaller than it is served from the buffer, refilled with ONE read of
+   sd_rdbuf bytes (one card command, through sd_fread) where it misses: fewer
+   calls AND fewer card commands for the runs of tiny reads SCI makes (making
+   sci.gwpack: millions of 1-byte reads). Reads that jump about may cost more:
+   each miss reads a whole buffer. Core heap, taken when a file is first read
+   and given back when it closes; set it with the probe (tools/test/sd_stats.py)
+   to measure, and it applies from the next read. */
+#ifndef SD_RDBUF
+#define SD_RDBUF 0
+#endif
+extern volatile uint32_t sd_rdbuf;
+
 /* Size buckets for the histograms: <1 KB, <4 KB, <16 KB, <64 KB, <256 KB, more. */
 #define SD_HIST 6
 typedef struct {

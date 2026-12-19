@@ -951,6 +951,7 @@ bool plat_fseek(void *f, int32_t off, int whence)
 }
 int32_t plat_ftell(void *f) { return (int32_t)ftell((FILE *)f); }
 void plat_fclose(void *f) { wdog_refresh(); wr_untrack((FILE *)f); fclose((FILE *)f); wdog_refresh(); }
+uint32_t plat_frdbuf_size(void) { uint32_t n = sd_rdbuf; return n >= 512u && n <= (256u << 10) ? n : 0; }
 
 /* The game's files, cached in external flash before ScummVM starts (the firmware unmaps the
    flash while it writes it, and most of ScummVM runs from there). */

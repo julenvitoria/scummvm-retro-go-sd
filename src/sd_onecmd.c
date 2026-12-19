@@ -31,6 +31,7 @@
 #define sd_fflush(f) (gw_firmware_abi()->fflush(f))
 
 volatile uint8_t sd_onecmd = SD_ONECMD;
+volatile uint32_t sd_rdbuf = SD_RDBUF;
 volatile uint8_t sd_onecmd_mount;
 volatile sd_onecmd_stats_t sd_rd_stats, sd_wr_stats;
 

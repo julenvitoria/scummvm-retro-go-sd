@@ -26,6 +26,7 @@ Scratch goes to build/gwemu-test/ and is deleted at the end (--keep keeps it).
 """
 import argparse
 import atexit
+import fnmatch
 import os
 import re
 import shutil
@@ -34,6 +35,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import sd_stats  # noqa: E402 (tools/test/sd_stats.py: the console measurements' own calls)
 
 
 def nm(elf):
@@ -75,6 +78,16 @@ def main():
     ap.add_argument("--seconds", type=int, default=150, help="how long to let it run")
     ap.add_argument("--flash-check", action="store_true")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--skip", action="append", default=[], metavar="GLOB",
+                    help="leave the game's files matching GLOB off the card (e.g. '*.gwpack', "
+                    "to make the game build its pack); may be given more than once")
+    ap.add_argument("--until", metavar="REGEX",
+                    help="stop as soon as the log matches REGEX (still at most --seconds)")
+    ap.add_argument("--set", action="append", default=[], metavar="VAR=N",
+                    help="once the engine is up, set sd_onecmd or sd_rdbuf in it through "
+                    "tools/test/sd_stats.py (the same call the console measurements use)")
+    ap.add_argument("--pull", action="append", default=[], metavar="CARD=LOCAL",
+                    help="after the run, copy CARD (path on the card) to LOCAL on the PC")
     args = ap.parse_args()
 
     sys.path.insert(0, os.path.abspath(args.dosat))
@@ -96,8 +109,16 @@ def main():
     for f in (os.path.join(out, "scummvm.bin"), svm, eng_elf):
         if not os.path.exists(f):
             sys.exit(f"missing {f}: build first (make)")
+    def expected_out(text):
+        # "cannot open" a file left off the card with --skip is what was asked for
+        return "\n".join(l for l in text.splitlines()
+                         if not (args.skip and re.search(r"cannot open (\S+)", l)
+                                 and skipped(re.search(r"cannot open (\S+)", l).group(1).rsplit("/", 1)[-1])))
+
+    def skipped(name):
+        return any(fnmatch.fnmatch(name.lower(), g.lower()) for g in args.skip)
     game_bytes = sum(os.path.getsize(os.path.join(r, f))
-                     for r, _, fs in os.walk(args.game) for f in fs)
+                     for r, _, fs in os.walk(args.game) for f in fs if not skipped(f))
 
     # The card.
     sd = os.path.join(work, "sd.img")
@@ -120,6 +141,9 @@ def main():
         rd = push_tree_to if rel == "." else push_tree_to + "/" + rel.replace(os.sep, "/")
         m.mkdir(rd)
         for f in sorted(files):
+            if skipped(f):
+                print(f"[SD image] {f}: left off (--skip)")
+                continue
             m.push_file(os.path.join(root, f), f"{rd}/{f}")
     rom = os.path.join(work, f"{args.id}.scummvm")
     with open(rom, "w") as fh:
@@ -148,28 +172,44 @@ def main():
     try:
         t.start()
         b = t.backend
+        pending = [(k, int(v, 0)) for k, _, v in (a.partition("=") for a in args.set)]
         t0 = time.time()
         while time.time() - t0 < args.seconds:
             time.sleep(5)
             log = read_log(b, fsyms, 65536) or log
-            if re.search(r"ScummVM: .*(error|cannot|no room)", log, re.I):
+            if re.search(r"ScummVM: .*(error|cannot|no room)", expected_out(log), re.I):
+                break
+            if pending and "ScummVM: version" in log:
+                for k, v in pending:
+                    print(f"[run] {k} = {sd_stats.set_var(b, esyms, k, v)} (after "
+                          f"{time.time() - t0:.0f} s)")
+                pending = []
+            if args.until and re.search(args.until, log):
+                print(f"[run] log matched --until after {time.time() - t0:.0f} s")
                 break
         log = read_log(b, fsyms, 65536) or log
-        on = b.read_uint32(esyms["sd_onecmd"]) & 0xFF if "sd_onecmd" in esyms else None
+        on = sd_stats.get_var(b, esyms, "sd_onecmd") if "sd_onecmd" in esyms else None
+        rdbuf = sd_stats.get_var(b, esyms, "sd_rdbuf") if "sd_rdbuf" in esyms else None
         rd = stats(b, esyms, "sd_rd_stats")
         wr = stats(b, esyms, "sd_wr_stats")
     finally:
         t.stop()
+    for spec in args.pull:
+        card, local = spec.split("=", 1)
+        import subprocess
+        r = subprocess.run(["mcopy", "-i", m.spec, "-n", "-o", f"::{card.lstrip('/')}", local],
+                           capture_output=True, text=True)
+        print(f"[SD image] ::{card} -> {local}" + (f" FAILED: {r.stderr.strip()}" if r.returncode else ""))
 
     lines = [l for l in log.splitlines() if "ScummVM" in l]
     tail = log.splitlines()
     i = max((k for k, l in enumerate(tail) if "ScummVM loader" in l), default=0)
     print("\n".join("  | " + l for l in tail[i:][-60:]))
-    print(f"sd_onecmd = {on}")
+    print(f"sd_onecmd = {on}, sd_rdbuf = {rdbuf}")
     print(rd)
     print(wr)
     ok = bool(lines) and not any(re.search(r"cannot open|error|stopped \(exit|assert|abort", l, re.I)
-                                 for l in tail[i:])
+                                 for l in expected_out("\n".join(tail[i:])).splitlines())
 
     if args.flash_check:
         copied = re.findall(r"ScummVM: copying (\S+) to the flash", log)
