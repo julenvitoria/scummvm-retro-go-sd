@@ -131,7 +131,8 @@ SDKINC   := $(addprefix -Isdk/include/,Core/Inc Core/Inc/retro-go Core/Inc/porti
             Core/Src/porting/lib/FatFs Drivers/STM32H7xx_HAL_Driver/Inc Drivers/STM32H7xx_HAL_Driver/Inc/Legacy \
             Drivers/CMSIS/Device/ST/STM32H7xx/Include Drivers/CMSIS/Include) -Isdk/src -Isrc
 # DIAG: extra defines for a diagnostic build (src/platform_core.c): DIAG=-DSVM_DIAG_CLUT (what the
-# palette and the frames do), DIAG=-DSVM_DIAG_TRACE (where a game hangs)
+# palette and the frames do), DIAG=-DSVM_DIAG_TRACE (where a game hangs), DIAG=-DSVM_FORCE_PACK_COPY
+# (every .gwpack copied to the flash again at each launch, to time the copy)
 ARM_C    := $(MCU) $(OPT) -Wall $(SDKDEFS) $(SDKINC) $(DIAG)
 
 # firmware calls of boot.c / platform_core.c go to the bridge; the C library stays ours (newlib)

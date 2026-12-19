@@ -1355,6 +1355,9 @@ const uint8_t *plat_blob(const char *key, const char *path, uint32_t *size, int 
 {
 	uint32_t got = 0;
 	const uint8_t *p = lookup_data_in_flash(key, &got);
+#ifdef SVM_FORCE_PACK_COPY
+	p = NULL;     /* diagnostic build: every pack is copied again, to time the copy (docs/sd-un-comando.md) */
+#endif
 	plat_stat_t st = { 0 };
 	if (path) st = plat_stat(path);
 	if (p && !force && (!st.exists || got == st.size)) { *size = got; return flash_seen(p); }

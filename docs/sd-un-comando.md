@@ -233,11 +233,55 @@ cada pasada va con los interruptores puestos.
 - El paquete que dejó la consola (la última pasada, 1:4096) es **idéntico** byte
   a byte al que había (13.866.616 B).
 
-**Copiar el `sci.gwpack` a la flash** (`plat_blob`, trozos de 16 KB): al arrancar,
-la flash no lo tenía y se copió con `sd_onecmd`=1: 846 lecturas enteras de 16 KB,
-13,2 MB en 4,8 s dentro de `plat_fread` (2,78 MB/s). La misma copia por stdio no
-se pudo medir: la flash ya lo tenía y para forzarla habría que borrar la caché
-de la flash.
+**Copiar el `sci.gwpack` a la flash** (`plat_blob`, trozos de 16 KB; 2026-12-19,
+12:45–12:56). Para que se copie en cada arranque, una compilación de diagnóstico
+`DIAG=-DSVM_FORCE_PACK_COPY` (hace como si la flash no lo tuviera), una vez con
+`-DSD_ONECMD=0 -DSD_RDBUF=0` (como `main`) y otra con lo de esta rama. Medido con
+`tools/test/sd_console.py ... x` (los interruptores como los trae la compilación):
+
+| | copia entera | leer la tarjeta | lectura |
+|---|---|---|---|
+| como `main` | 73,9 s | 7,4 s | 1,79 MB/s |
+| esta rama (dos veces) | 71,7 s y 70,8 s | 4,2 s | 3,12 MB/s |
+
+La lectura va casi al doble de rápido, pero la copia casi no cambia: lo que pesa
+es escribir la flash (unos 66 s de los 72). Efecto aparte: volver a escribir
+13,5 MB en la flash hizo que el firmware soltara el paquete de Freddy Pharkas, que
+se copió de nuevo al abrirlo (la caché de la flash, uso normal).
+
+**Freddy Pharkas, 90 s de la introducción** desde el arranque (su paquete ya en
+la flash; lo que se lee de la tarjeta son los sonidos, `RESOURCE.SFX`):
+
+| | llamadas | leer la tarjeta |
+|---|---|---|
+| como `main` (0:0) | 7.472 | 2,37 s |
+| esta rama (1:1024) | 1.831 | 1,63 s |
+
+**Day of the Tentacle, 120 s de la introducción** (las voces, `monster.so3`, de la
+tarjeta):
+
+| | llamadas | MB | leer la tarjeta |
+|---|---|---|---|
+| como `main` (0:0) | 18.982 | 2,63 | 2,23 s |
+| esta rama (1:1024) | 831 | 2,72 | 1,61 s |
+
+(Una primera pasada con 1:1024 no cuenta: antes la consola copió a la flash el
+motor nuevo y la introducción no llegó al mismo sitio.)
+
+**Volumen 0 frente a volumen 4** (Monkey Island, 20 s de la introducción con
+música, 30 s después de arrancar; `build/` de la sesión, muestreando por la sonda el
+reloj de fotogramas del núcleo y el anillo de audio). El núcleo pide
+`pcm_audio_set(volumen, 1)` siempre, también con el volumen a 0 (`play=0` solo al
+salir y con el menú de pausa abierto), y el mezclador rellena según el hueco del
+anillo, sin mirar el volumen:
+
+| volumen | fotogramas/s | anillo lleno (media / mínimo, de 4.096) |
+|---|---|---|
+| 4 | 59,4 | 3.905 / 3.474 |
+| 0 | 59,6 | 3.902 / 3.474 |
+
+Igual: con el volumen a 0 el firmware sigue vaciando el anillo y el juego no se
+frena (lo que sí pasaba en otros núcleos que pedían `play=0`).
 
 ## Recomendación
 
@@ -250,7 +294,12 @@ Pasarlo a `main`, con el búfer de 1 KB puesto por defecto (`SD_RDBUF`=1024):
 - Lo pequeño sigue por stdio, las escrituras van en piezas de 4 KB (lo probado
   en DosAT), y los dos interruptores se pueden apagar con la sonda.
 
-Falta medir lo que no se tocó hoy: un cambio de sala en un juego SCI (Freddy
-Pharkas) y las voces leídas de la tarjeta (DOTT, Sam & Max, Broken Sword).
-Antes de pasarlo a `main`, conviene jugar un rato a Monkey Island, Lure y King's
-Quest V con la compilación final.
+- Lo que se lee de la tarjeta al jugar también va más rápido: en Freddy Pharkas y
+  en las voces de Day of the Tentacle, alrededor de un 30 % menos de tiempo leyendo.
+- La copia a la flash apenas cambia (72 s frente a 74 s): manda la escritura de
+  la flash.
+- Con el volumen a 0 ScummVM no se frena.
+
+No se ha jugado con los botones: en la consola solo han corrido las
+introducciones (King's Quest V, Freddy Pharkas, Day of the Tentacle y Monkey Island)
+y en gwemu el arranque de Monkey Island, Lure y King's Quest V, sin fallos.
