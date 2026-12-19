@@ -103,6 +103,64 @@ motores; 60 s de gwemu por prueba, con `SD_ONECMD` 1 y 0):**
   - llegar a las voces de Day of the Tentacle;
   - en los dos casos hacen falta más de 60 s.
 
+## Búfer de lectura para los ficheros del juego (`sd_rdbuf`)
+
+Hacer el `sci.gwpack` de King's Quest V lee los `RESOURCE.00x` de la tarjeta a
+trozos de unos pocos bytes: **8,48 millones de llamadas a `plat_fread`** para
+8,2 MB. El búfer de 1 KB del `FILE` ya junta los comandos de tarjeta (10.409),
+pero cada llamada sigue cruzando al firmware. `sd_onecmd` no lo cambia: solo
+actúa en lecturas de 1 KB o más.
+
+`sd_rdbuf` (en `src/sd_onecmd.h`, por defecto 0 = apagado) da a cada fichero
+abierto de `GWCardFile` (`src/gw_system.cpp`, como mucho 3 a la vez; 4 con
+Broken Sword II) un búfer de esa cantidad de bytes: una lectura más pequeña que
+él se sirve de él o lo llena con UNA lectura desde donde se pide. Se cambia en
+marcha con la sonda (`tools/test/sd_stats.py set sd_rdbuf=2048`), o al compilar
+(`DIAG=-DSD_RDBUF=2048`). Si no hay memoria para él, se lee como antes.
+
+**En el PC** (`make host-gwheap`, con el heap de la consola; `GW_NOMAP=resource`
+para que los ficheros se lean "de la tarjeta" y no de memoria; `SVM_RDBUF=<bytes>`;
+`SVM_RDSTATS=1` cuenta las llamadas y modela los comandos de tarjeta: un `FILE`
+con su ventana de 1 KB, y una lectura de 1 KB o más es un comando con
+`sd_onecmd` o uno por KB por stdio). King's Quest V sin su paquete, hasta que lo
+hace (2026-12-19):
+
+| `sd_rdbuf` | llamadas | bytes leídos | comandos con `sd_onecmd` | comandos por stdio | paquete |
+|---|---|---|---|---|---|
+| 0 (ahora) | 8.478.869 | 8,2 MB | 10.409 | 10.409 | idéntico |
+| 512 | 18.715 | 9,2 MB | 10.433 | 10.433 | idéntico |
+| 1 KB | 10.409 | 10,1 MB | 10.409 | 10.409 | idéntico |
+| 2 KB | 6.223 | 12,0 MB | 6.223 | 12.381 | idéntico |
+| 4 KB | 4.152 | 16,0 MB | 4.152 | 16.413 | idéntico |
+| 8 KB | 3.130 | 24,0 MB | 3.130 | 24.585 | idéntico |
+| 16 KB | 2.689 | 41,0 MB | 2.689 | 42.049 | idéntico |
+
+"Idéntico": el `sci.gwpack` que sale es byte a byte el de la copia de la
+tarjeta del dueño (13.866.616 B).
+
+- Con 1 KB las llamadas bajan de 8,5 millones a 10.409 con los mismos comandos
+  de tarjeta: es lo que ya hacía el `FILE`, pero sin cruzar al firmware en cada
+  byte.
+- A partir de 2 KB los comandos bajan, pero solo si cada lectura va en UN
+  comando (`sd_onecmd`): por stdio suben, porque se lee de más. Los bytes leídos
+  suben mucho con el tamaño (los recursos están desordenados): 8 KB o más no
+  compensa.
+- Memoria: como mucho 3 búferes (12 KB con 4 KB). El heap de King's Quest V en
+  gwemu es de 842 KB.
+
+**En gwemu** (King's Quest V sin su paquete, 10 min como mucho; gwemu no da
+tiempos, solo cuánto avanza):
+
+| motor | `sd_rdbuf` | avance en 10 min | `sd_rd_stats` |
+|---|---|---|---|
+| `SD_ONECMD=2` | 0 | 70 % | 7.596.869 llamadas, todas < 1 KB; 7,3 MB |
+| `SD_ONECMD=2` | 16 KB | 30 % | 889 llamadas, todas enteras de 16 KB; 13,9 MB |
+| `SD_ONECMD=2` | 2 KB | 80 % | 5.789 llamadas, 5.689 enteras de 2 KB; 11,2 MB |
+
+En ninguno se llega a terminar el paquete, así que en gwemu no está comparado
+byte a byte (en el PC sí, arriba). En gwemu pesan los bytes que pasan por la
+tarjeta simulada, no las llamadas: no dice nada del tiempo en la consola.
+
 ## Un problema aparte, de antes de este cambio (resuelto)
 
 Un clon nuevo no enlazaba los motores `scumm`, `gob`, `cge` y `sword1` (faltaban

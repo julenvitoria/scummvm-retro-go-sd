@@ -458,10 +458,11 @@ static void rd_report(void)
 	        " <1K %lu, <4K %lu, <16K %lu, <64K %lu, <256K %lu, more %lu\n", g_rd.calls, g_rd.bytes / 1048576.0,
 	        g_rd.cmd1, g_rd.cmdk, g_rd.hist[0], g_rd.hist[1], g_rd.hist[2], g_rd.hist[3], g_rd.hist[4], g_rd.hist[5]);
 }
+static void rd_term(int sig) { (void)sig; rd_report(); _exit(0); }   /* timeout/kill: still print */
 static void rd_count(void *f, long pos, uint32_t n)
 {
 	static int on = -1;
-	if (on < 0) { on = getenv("SVM_RDSTATS") != NULL; if (on) atexit(rd_report); }
+	if (on < 0) { on = getenv("SVM_RDSTATS") != NULL; if (on) { atexit(rd_report); signal(SIGTERM, rd_term); } }
 	if (!on || !n) return;
 	g_rd.calls++; g_rd.bytes += n;
 	g_rd.hist[n < 1024 ? 0 : n < 4096 ? 1 : n < 16384 ? 2 : n < 65536 ? 3 : n < 262144 ? 4 : 5]++;
