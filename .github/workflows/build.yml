@@ -4,7 +4,9 @@ name: Build ScummVM core
 # SDK vendored in sdk/, ScummVM as a submodule with patches/ applied at build time) and keeps
 # them as an artifact laid out as on the SD card (cores/...), with versions.md: the loader's
 # version and the id of every engine file. For a tag (a new release) the zip to unpack at the
-# root of the SD card is attached to the release and the versions are added to its notes.
+# root of the SD card is attached to the release and the versions are added to its notes, unless
+# the release already has its zip: that one (the files tested on the console) is kept as it is,
+# and the summary of the run says whether the files built here are the same.
 
 on:
   workflow_dispatch:
@@ -55,13 +57,35 @@ jobs:
           if-no-files-found: error
 
       - name: Release files
+        id: release
         if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cp out/scummvm-retro-go-sd.zip "scummvm-retro-go-sd-${GITHUB_REF_NAME}.zip"
-          { echo; echo "Files in scummvm-retro-go-sd-${GITHUB_REF_NAME}.zip"; echo; cat out/versions.md; } > notes.md
+          zip="scummvm-retro-go-sd-${GITHUB_REF_NAME}.zip"
+          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null | grep -qxF "$zip"; then
+            # Already attached (the zip tested on the console): kept, and compared with this build
+            echo "attach=no" >> "$GITHUB_OUTPUT"
+            gh release download "$GITHUB_REF_NAME" -p "$zip" -O attached.zip
+            python3 - attached.zip out/scummvm-retro-go-sd.zip >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import sys, zipfile
+          a, b = (zipfile.ZipFile(f) for f in sys.argv[1:3])
+          files = lambda z: {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
+          fa, fb = files(a), files(b)
+          diff = sorted(n for n in fa.keys() | fb.keys() if fa.get(n) != fb.get(n))
+          print("\nThe release already has its zip: kept as it is, not replaced by this build.")
+          print("The files built here are " + ("the same as in it." if not diff else
+                "not the same as in it: " + ", ".join(diff) + "."))
+          EOF
+          else
+            echo "attach=yes" >> "$GITHUB_OUTPUT"
+            cp out/scummvm-retro-go-sd.zip "$zip"
+            { echo; echo "Files in $zip"; echo; cat out/versions.md; } > notes.md
+          fi
 
       - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && steps.release.outputs.attach == 'yes'
         uses: softprops/action-gh-release@v2
         with:
           files: scummvm-retro-go-sd-${{ github.ref_name }}.zip
