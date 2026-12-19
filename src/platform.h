@@ -104,6 +104,8 @@ uint32_t plat_fwrite(const void *buf, uint32_t n, void *f);
 bool     plat_fseek(void *f, int32_t off, int whence);
 int32_t  plat_ftell(void *f);
 void     plat_fclose(void *f);
+/* the read-ahead buffer for game files on the card, in bytes (src/sd_onecmd.h: sd_rdbuf); 0 = off */
+uint32_t plat_frdbuf_size(void);
 
 #ifdef __cplusplus
 }

@@ -131,7 +131,8 @@ SDKINC   := $(addprefix -Isdk/include/,Core/Inc Core/Inc/retro-go Core/Inc/porti
             Core/Src/porting/lib/FatFs Drivers/STM32H7xx_HAL_Driver/Inc Drivers/STM32H7xx_HAL_Driver/Inc/Legacy \
             Drivers/CMSIS/Device/ST/STM32H7xx/Include Drivers/CMSIS/Include) -Isdk/src -Isrc
 # DIAG: extra defines for a diagnostic build (src/platform_core.c): DIAG=-DSVM_DIAG_CLUT (what the
-# palette and the frames do), DIAG=-DSVM_DIAG_TRACE (where a game hangs)
+# palette and the frames do), DIAG=-DSVM_DIAG_TRACE (where a game hangs), DIAG=-DSVM_FORCE_PACK_COPY
+# (every .gwpack copied to the flash again at each launch, to time the copy)
 ARM_C    := $(MCU) $(OPT) -Wall $(SDKDEFS) $(SDKINC) $(DIAG)
 
 # firmware calls of boot.c / platform_core.c go to the bridge; the C library stays ours (newlib)
@@ -142,7 +143,7 @@ LIBC_NAMES := memchr memcmp strchr strcmp strlen strncmp strncpy strrchr strstr 
 REDEF    := $(AB)/redefine_syms.txt
 
 ARM_SVM  := $(SVM_SRC:%=$(AB)/svm/%.o) $(OWN_CXX:%=$(AB)/%.o) $(CODECS:%=$(AB)/%.o) $(AB)/gen/dimuse_mixtable.o $(AB)/gen/dimuse_imctable.o
-ARM_OWN  := $(AB)/boot.o $(AB)/platform_core.o $(AB)/osk.o $(AB)/pack.o $(AB)/gw_core_i18n.o $(AB)/heap.o $(AB)/tlsf.o $(AB)/gw_core_bridge.o $(AB)/gw_core_entry.o
+ARM_OWN  := $(AB)/boot.o $(AB)/platform_core.o $(AB)/sd_onecmd.o $(AB)/osk.o $(AB)/pack.o $(AB)/gw_core_i18n.o $(AB)/heap.o $(AB)/tlsf.o $(AB)/gw_core_bridge.o $(AB)/gw_core_entry.o
 
 # "make" builds the loader and one image per engine (see below); "make mono" the single .bin
 # with every engine in it, as before
@@ -218,7 +219,7 @@ $(AB)/src/codecs/%.c.o: src/codecs/%.c src/codecs/gwc_priv.h src/gw_codecs.h
 	@echo "  CC   $<"
 	@$(CROSS)gcc -c $(MCU) -O2 -ffunction-sections -fdata-sections -w $< -o $@
 
-$(AB)/boot.o $(AB)/platform_core.o: $(AB)/%.o: src/%.c src/platform.h src/pack.h src/svm_xip.h $(REDEF)
+$(AB)/boot.o $(AB)/platform_core.o $(AB)/sd_onecmd.o: $(AB)/%.o: src/%.c src/platform.h src/pack.h src/svm_xip.h src/sd_onecmd.h $(REDEF)
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc -c $(ARM_C) $< -o $@
 	$(CROSS)objcopy --redefine-syms=$(REDEF) $@
@@ -305,7 +306,7 @@ $(AB)/eng/boot.o $(AB)/eng/platform_core.o: $(AB)/eng/%.o: src/%.c src/platform.
 ENG_DIRS    := $(ENGINES:%=engines/%/)
 SVM_COMMON  := $(filter-out $(foreach d,$(ENG_DIRS),$(d)%) base/plugins.cpp,$(SVM_SRC))
 ARM_COMMON  := $(SVM_COMMON:%=$(AB)/svm/%.o) $(OWN_CXX:%=$(AB)/%.o) $(CODECS:%=$(AB)/%.o) $(AB)/gen/dimuse_mixtable.o $(AB)/gen/dimuse_imctable.o
-ARM_ENGOWN  := $(AB)/eng/boot.o $(AB)/eng/platform_core.o $(AB)/osk.o $(AB)/pack.o $(AB)/gw_core_i18n.o $(AB)/heap.o $(AB)/tlsf.o $(AB)/gw_core_bridge.o
+ARM_ENGOWN  := $(AB)/eng/boot.o $(AB)/eng/platform_core.o $(AB)/sd_onecmd.o $(AB)/osk.o $(AB)/pack.o $(AB)/gw_core_i18n.o $(AB)/heap.o $(AB)/tlsf.o $(AB)/gw_core_bridge.o
 ENGDEFS_ALL := $(foreach e,$(ENGINES),$(ENGDEFS_$(e)))
 
 define ENGINE_RULES

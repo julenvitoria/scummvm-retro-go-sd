@@ -96,8 +96,18 @@ GWMappedStream *GWMappedStream::_open;
 #endif
 class GWCardFile {
 	Common::String _path;
-	static struct Slot { GWCardFile *owner; void *f; uint32 pos; uint32 stamp; } _slots[GW_CARD_OPEN];
+	/* buf: the read-ahead buffer (src/sd_onecmd.h: sd_rdbuf; off by default), bufSize bytes,
+	   holding bufLen bytes of the file from bufAt */
+	static struct Slot {
+		GWCardFile *owner; void *f; uint32 pos; uint32 stamp;
+		byte *buf; uint32 bufSize, bufAt, bufLen;
+	} _slots[GW_CARD_OPEN];
 	static uint32 _clock;
+	static void close(Slot &s) {
+		plat_fclose(s.f);
+		free(s.buf);
+		s = Slot();
+	}
 	Slot *slot() {
 		Slot *lru = &_slots[0];
 		for (auto &s : _slots) {
@@ -105,8 +115,7 @@ class GWCardFile {
 			if (!s.owner) lru = &s;
 			else if (lru->owner && s.stamp < lru->stamp) lru = &s;
 		}
-		if (lru->owner) plat_fclose(lru->f);
-		lru->owner = nullptr;
+		if (lru->owner) close(*lru);
 		lru->f = plat_fopen(_path.c_str(), "rb");
 		if (!lru->f) return nullptr;
 		lru->owner = this;
@@ -118,17 +127,41 @@ public:
 	GWCardFile(const Common::String &path) : _path(path) {}
 	~GWCardFile() {
 		for (auto &s : _slots)
-			if (s.owner == this) { plat_fclose(s.f); s.owner = nullptr; s.f = nullptr; }
+			if (s.owner == this) close(s);
 	}
 	uint32 readAt(uint32 pos, void *buf, uint32 n) {
+		const uint32 ahead = plat_frdbuf_size();
 		for (int attempt = 0; attempt < 2; attempt++) {
 			Slot *s = slot();
 			if (!s) return 0;
+			if (ahead && n && n < ahead) {
+				// the read-ahead buffer: served from it, or ONE read of `ahead` bytes from pos
+				if (s->bufSize != ahead) {
+					free(s->buf);
+					s->buf = (byte *)malloc(ahead);
+					s->bufSize = s->buf ? ahead : 0;
+					s->bufLen = 0;
+				}
+				if (s->buf) {
+					if (pos < s->bufAt || pos + n > s->bufAt + s->bufLen) {
+						s->bufLen = 0;
+						if (s->pos != pos && !plat_fseek(s->f, (int32_t)pos, SEEK_SET)) goto dead;
+						s->bufLen = plat_fread(s->buf, ahead, s->f);
+						s->bufAt = pos;
+						s->pos = pos + s->bufLen;
+						if (!s->bufLen) goto dead;
+					}
+					uint32 got = MIN(n, s->bufAt + s->bufLen - pos);
+					memcpy(buf, s->buf + (pos - s->bufAt), got);
+					return got;
+				}
+			}
 			if (s->pos == pos || plat_fseek(s->f, (int32_t)pos, SEEK_SET)) {
 				uint32 got = plat_fread(buf, n, s->f);
 				s->pos = pos + got;
 				if (got || !n) return got;
 			}
+		dead:
 			// nothing read where there is something to read: the handles are dead (the firmware
 			// closed them for a sleep that was not noticed). All of them anew, and once more.
 			dropAll();
@@ -138,7 +171,7 @@ public:
 	// every really open file closed; each is opened again where it was when it is next read
 	static void dropAll() {
 		for (auto &s : _slots)
-			if (s.owner) { plat_fclose(s.f); s.owner = nullptr; s.f = nullptr; }
+			if (s.owner) close(s);
 	}
 };
 extern "C" void gw_card_files_drop(void) { GWCardFile::dropAll(); }

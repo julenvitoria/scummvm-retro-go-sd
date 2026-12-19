@@ -25,6 +25,7 @@
 #include "appid.h"
 #include "ff.h"
 #include "gw_core_bridge.h"
+#include "sd_onecmd.h"
 #include "platform.h"
 #include "pack.h"
 #include "osk.h"
@@ -921,12 +922,14 @@ void *plat_fopen(const char *path, const char *mode)
 	if (f && mode[0] == 'w') wr_track(f, path);
 	return f;
 }
-uint32_t plat_fread(void *buf, uint32_t n, void *f) { wdog_refresh(); return (uint32_t)fread(buf, 1, n, (FILE *)f); }
+/* Every card read and write of the core: one card command per transfer of 1 KB or more
+   (src/sd_onecmd.c; `sd_onecmd` = 0 puts them back on stdio for an A/B). */
+uint32_t plat_fread(void *buf, uint32_t n, void *f) { wdog_refresh(); return (uint32_t)sd_fread(buf, n, (FILE *)f); }
 uint32_t plat_fwrite(const void *buf, uint32_t n, void *f)
 {
 	wdog_refresh();
 	if (g_prep_on) odroid_overlay_progress_poll_cancel();   /* (B latched between the bar's steps) */
-	return (uint32_t)fwrite(buf, 1, n, (FILE *)f);
+	return (uint32_t)sd_fwrite(buf, n, (FILE *)f);
 }
 /* A seek far into a big file walks its cluster chain link by link (FatFs, no fast seek): to
    300 MB into Freddy Pharkas's 600 MB RESOURCE.AUD that outlasted the watchdog. So it goes in
@@ -948,6 +951,7 @@ bool plat_fseek(void *f, int32_t off, int whence)
 }
 int32_t plat_ftell(void *f) { return (int32_t)ftell((FILE *)f); }
 void plat_fclose(void *f) { wdog_refresh(); wr_untrack((FILE *)f); fclose((FILE *)f); wdog_refresh(); }
+uint32_t plat_frdbuf_size(void) { uint32_t n = sd_rdbuf; return n >= 512u && n <= (256u << 10) ? n : 0; }
 
 /* The game's files, cached in external flash before ScummVM starts (the firmware unmaps the
    flash while it writes it, and most of ScummVM runs from there). */
@@ -1351,6 +1355,9 @@ const uint8_t *plat_blob(const char *key, const char *path, uint32_t *size, int 
 {
 	uint32_t got = 0;
 	const uint8_t *p = lookup_data_in_flash(key, &got);
+#ifdef SVM_FORCE_PACK_COPY
+	p = NULL;     /* diagnostic build: every pack is copied again, to time the copy (docs/sd-un-comando.md) */
+#endif
 	plat_stat_t st = { 0 };
 	if (path) st = plat_stat(path);
 	if (p && !force && (!st.exists || got == st.size)) { *size = got; return flash_seen(p); }

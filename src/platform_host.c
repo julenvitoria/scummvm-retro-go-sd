@@ -446,11 +446,49 @@ const uint8_t *plat_map_file(const char *path, uint32_t *size, uint8_t *key)
 
 bool plat_mkdir(const char *path) { return mkdir(path, 0777) == 0; }
 void *plat_fopen(const char *path, const char *mode) { return fopen(mode[0] == 'r' ? ci(path) : path, mode); }
-uint32_t plat_fread(void *buf, uint32_t n, void *f) { wdog_refresh(); return (uint32_t)fread(buf, 1, n, f); }
+/* SVM_RDSTATS=1: what the card would see (docs/sd-un-comando.md), printed at exit. calls and
+   bytes as plat_fread is asked; "cmds" models the console's stdio: a FILE keeps a 1 KB window,
+   a small read inside it costs nothing, one outside refills it (one card command), and a read
+   of 1 KB or more is one command (sd_onecmd) or one per KB (stdio). */
+static struct { unsigned long long calls, bytes, cmd1, cmdk; unsigned long hist[6]; } g_rd;
+static struct { void *f; long at, len; } g_win[8];
+static void rd_report(void)
+{
+	fprintf(stderr, "SVM_RDSTATS: %llu calls, %.2f MB, card commands: %llu with sd_onecmd, %llu with stdio;"
+	        " <1K %lu, <4K %lu, <16K %lu, <64K %lu, <256K %lu, more %lu\n", g_rd.calls, g_rd.bytes / 1048576.0,
+	        g_rd.cmd1, g_rd.cmdk, g_rd.hist[0], g_rd.hist[1], g_rd.hist[2], g_rd.hist[3], g_rd.hist[4], g_rd.hist[5]);
+}
+static void rd_term(int sig) { (void)sig; rd_report(); _exit(0); }   /* timeout/kill: still print */
+static void rd_count(void *f, long pos, uint32_t n)
+{
+	static int on = -1;
+	if (on < 0) { on = getenv("SVM_RDSTATS") != NULL; if (on) { atexit(rd_report); signal(SIGTERM, rd_term); } }
+	if (!on || !n) return;
+	g_rd.calls++; g_rd.bytes += n;
+	g_rd.hist[n < 1024 ? 0 : n < 4096 ? 1 : n < 16384 ? 2 : n < 65536 ? 3 : n < 262144 ? 4 : 5]++;
+	int w = 0;
+	for (int i = 0; i < 8; i++) if (g_win[i].f == f) { w = i; goto found; }
+	for (int i = 0; i < 8; i++) if (!g_win[i].f) { w = i; break; }
+	g_win[w].f = f; g_win[w].len = 0;
+found:
+	if (n >= 1024) { g_rd.cmd1++; g_rd.cmdk += (n + 1023) / 1024; g_win[w].len = 0; return; }
+	if (pos >= g_win[w].at && pos + (long)n <= g_win[w].at + g_win[w].len) return;
+	g_rd.cmd1++; g_rd.cmdk++;
+	g_win[w].at = pos; g_win[w].len = 1024;
+}
+uint32_t plat_fread(void *buf, uint32_t n, void *f) { wdog_refresh(); rd_count(f, ftell(f), n); return (uint32_t)fread(buf, 1, n, f); }
 uint32_t plat_fwrite(const void *buf, uint32_t n, void *f) { return (uint32_t)fwrite(buf, 1, n, f); }
 bool plat_fseek(void *f, int32_t off, int whence) { return fseek(f, off, whence) == 0; }
 int32_t plat_ftell(void *f) { return (int32_t)ftell(f); }
-void plat_fclose(void *f) { fclose(f); }
+void plat_fclose(void *f) { for (int i = 0; i < 8; i++) if (g_win[i].f == f) g_win[i].f = NULL; fclose(f); }
+/* The read-ahead buffer (src/sd_onecmd.h: sd_rdbuf): here SVM_RDBUF=<bytes> in the environment (1024 when unset, 0 = off),
+   so that host-gwheap counts its memory as the console would */
+uint32_t plat_frdbuf_size(void)
+{
+	static long n = -1;
+	if (n < 0) { const char *e = getenv("SVM_RDBUF"); n = e ? atol(e) : 1024; if (n < 512 || n > (256 << 10)) n = 0; }   /* 1024: SD_RDBUF */
+	return (uint32_t)n;
+}
 
 int gw_scummvm_main(int argc, const char *const argv[]);
 
