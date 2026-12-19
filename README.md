@@ -8,7 +8,7 @@ Version 1.4.1 and earlier cannot load cores from `/cores/`.
 
 No games are included, nor will they be: bring your own.
 
-## Current version: v1.0.2
+## Current version: v1.0.3
 
 | File | Engine | Version / id |
 |---|---|---|
