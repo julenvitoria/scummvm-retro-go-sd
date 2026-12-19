@@ -545,6 +545,10 @@ make host         # PC test build: build/host/scummvm_host <game folder>
 make host-gwheap  # the same with the console's heap, to find out-of-memory spots
 ```
 
+Releases are built with the Arm GNU Toolchain 15.2.Rel1 (`arm-gnu-toolchain-15.2.rel1`, the one the
+CI downloads): the build is reproducible, so with it the files come out byte for byte the same,
+with the same engine ids.
+
 `tools/host/` has the PC memory tools ([tools/host/README.md](tools/host/README.md)).
 
 </details>

@@ -557,6 +557,10 @@ make host         # versión de PC para pruebas: build/host/scummvm_host <carpet
 make host-gwheap  # lo mismo con el heap de la consola, para encontrar faltas de memoria
 ```
 
+Las versiones se compilan con el Arm GNU Toolchain 15.2.Rel1 (`arm-gnu-toolchain-15.2.rel1`, el que
+baja la CI): la compilación es reproducible, así que con él salen los mismos archivos byte a byte, con
+los mismos ids de motor.
+
 `tools/host/` tiene las herramientas de medición de memoria en el PC
 ([tools/host/README.md](tools/host/README.md)).
 
