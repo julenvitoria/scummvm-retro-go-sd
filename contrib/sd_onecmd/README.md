@@ -43,9 +43,10 @@ card ran at 3.12 MB/s instead of 1.79 MB/s.
   the one the firmware is built with. Another C library, or a newlib whose
   `FILE` changes, needs it checked again (the test below does that).
 - **Writes go in pieces of 4 KB** because that is the size proven on the
-  console: 5,600 4 KB writes read back intact, while a savestate written in
-  32 KB writes broke the game after loading it. Raise `SD_WR_PIECE` only after
-  testing on the console.
+  console: 5,600 4 KB writes read back intact. Larger pieces are untested: one
+  savestate test written in 32 KB writes failed, but that test had a separate
+  bug, so it proves nothing either way. Raise `SD_WR_PIECE` only after testing
+  on the console.
 
 Whole writes are made only when the card is on SPI1, the usual wiring, and
 never from memory-mapped external flash. On the other wiring (the card on the

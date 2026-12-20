@@ -192,9 +192,11 @@ una compilación con el parche.
 ## Las escrituras van en piezas de 4 KB
 
 Una lectura grande sigue siendo UN comando; una escritura grande va en piezas
-de 4 KB (`SD_WR_PIECE`). En DosAT, un guardado escrito en piezas de 32 KB
-rompió Doom al cargarlo en la consola (2026-12-18) y el mismo en 4 KB no; 4 KB
-es el tamaño probado allí. Es el mismo módulo que el del File Manager.
+de 4 KB (`SD_WR_PIECE`): 4 KB es el tamaño probado en DosAT (5.600 escrituras
+releídas intactas). Las piezas mayores están sin probar: una prueba de partida
+guardada de DosAT escrita en piezas de 32 KB falló (2026-12-18), pero esa prueba
+tenía otro fallo aparte, así que no demuestra nada. Es el mismo módulo que el
+del File Manager.
 
 ## Medido en la consola
 

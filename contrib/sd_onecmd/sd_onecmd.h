@@ -30,9 +30,10 @@
  *      library, or a newlib whose FILE changes, needs it checked again.
  *   2. Large writes go out in pieces of 4 KB, not as one command, because
  *      4 KB is the size proven on the console: 5,600 4 KB writes read back
- *      intact (DosAT), while a savestate written in 32 KB writes broke the
- *      game after loading it (2026-12-18). Raise SD_WR_PIECE only after
- *      testing on the console.
+ *      intact (DosAT). Larger pieces are untested: one savestate test written
+ *      in 32 KB writes failed, but that test had a separate bug, so it proves
+ *      nothing either way. Raise SD_WR_PIECE only after testing on the
+ *      console.
  *
  * ORIGIN AND RESULTS
  *   From DosAT's sd_fread/sd_fwrite (julenvitoria/dosat-retro-go-sd), as used

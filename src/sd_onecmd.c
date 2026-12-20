@@ -157,9 +157,9 @@ size_t sd_fwrite(const void *buf, size_t n, FILE *f)
         done = 0;                               /* what it held did not go out */
     } else {
         /* In pages of SD_WR_PIECE, not the whole block: 4 KB writes are the
-           size proven on the console (DosAT, 5,600 read back intact); DosAT's
-           savestate written in 32 KB writes broke the game after loading it
-           there (2026-12-18), the same file in 4 KB writes did not. */
+           size proven on the console (DosAT, 5,600 read back intact). Larger
+           pieces are untested: a DosAT savestate test written in 32 KB writes
+           failed (2026-12-18), but that test had a separate bug. */
         f->_flags &= ~__SEOF;
         done = 0;
         rc = 0;
