@@ -181,7 +181,15 @@ def main():
             with open(f, "rb") as fh:
                 data += fh.read()
         k = data.find(b"Log started.")
-        return data[k:k + 65536].split(b"\0")[0].decode("latin1") if k >= 0 else ""
+        if k >= 0:
+            return data[k:k + 65536].split(b"\0")[0].decode("latin1")
+        # rc2's log is a ring of 4096 bytes at 0x30000008, its count at 0x30000004: once it has
+        # wrapped, "Log started." is gone and the oldest byte is at count % 4096
+        n = int.from_bytes(data[0x140004:0x140008], "little")   # (0x30000000 is at 0x140000)
+        ring = data[0x140008:0x140008 + 4096]
+        if n <= 4096:
+            return ring[:n].decode("latin1")
+        return (ring[n % 4096:] + ring[:n % 4096]).decode("latin1")
 
     def get_log(t, b):
         return read_log(b, fsyms, 65536) if fsyms else ram_log(t)
