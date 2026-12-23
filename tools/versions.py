@@ -5,12 +5,26 @@
                                   id of every engine file (the CRC-32 in its footer), which is
                                   what the PAUSE menu shows on the console
   versions.py OUT --zip FILE      also writes the zip to unpack at the root of the SD card:
-                                  cores/scummvm.bin, cores/scummvm/<engine>.svm and
+                                  cores/scummvm.bin, cores/scummvm/<engine>.svm,
                                   cores/scummvm/engines.txt (the loader's table of engines)
+                                  and cores/scummvm/LICENSE.txt
 
 OUT is the build's out/ directory. The zip is the same for the same files (fixed dates, sorted).
 """
 import time, glob, os, re, struct, sys, zipfile
+
+def license_text(top):
+    """The GPL and the notices the parts inside the binaries ask for, in one file."""
+    read = lambda *p: open(os.path.join(top, *p), encoding='utf-8').read().strip()
+    tlsf = read('src', 'third_party', 'tlsf', 'tlsf.h')
+    tlsf = tlsf[tlsf.index('/*') + 2:tlsf.index('*/')].strip().replace('** ', '').replace('**', '')
+    line = '\n\n' + '=' * 78 + '\n\n'
+    return line.join(['ScummVM for Game & Watch (Retro-Go SD)\n'
+                      'Source code: https://github.com/julenvitoria/scummvm-retro-go-sd\n\n'
+                      'License: GNU General Public License, version 3 or (at your option) any later\n'
+                      'version (below), the license of ScummVM. Some parts have their own license:\n'
+                      "see the README's License section and the notices after the GPL.",
+                      read('COPYING'), read('sdk', 'LICENSE'), tlsf]) + '\n'
 
 def main():
     out = sys.argv[1]
@@ -49,5 +63,9 @@ def main():
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 z.writestr(info, open(path, 'rb').read())
+            info = zipfile.ZipInfo('cores/scummvm/LICENSE.txt', time.localtime(os.path.getmtime(files[0][0]))[:6])
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, license_text(os.path.join(here, '..')))
 
 main()
