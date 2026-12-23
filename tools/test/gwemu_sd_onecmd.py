@@ -70,8 +70,12 @@ def stats(b, syms, name):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dosat", default=os.path.expanduser("~/DosAT-retro-go-sd"))
-    ap.add_argument("--fw", required=True, help="firmware build dir (qemu_bank1.bin, "
-                    "qemu_bank2.bin, extflash.bin, gw_retro_go.elf); sd_content is beside it")
+    ap.add_argument("--fw", required=True, help="firmware dir (qemu_bank1.bin, qemu_bank2.bin, "
+                    "extflash.bin; gw_retro_go.elf if there is one): a firmware build, with "
+                    "sd_content beside it, or a copy of the console's (DosAT's "
+                    "build/run/nucleos-comun/fw-consola: sd/ inside, no ELF; linked for bank 2, "
+                    "but booted from bank 1, whose vectors jump there: booting bank 2 directly "
+                    "died before the core in 6 runs of 25)")
     ap.add_argument("--game", required=True, help="the game's folder on the PC")
     ap.add_argument("--id", required=True, help="the ScummVM game id (the .scummvm file's text)")
     ap.add_argument("--engine", required=True, help="the engine image, out/scummvm/<engine>.svm")
@@ -129,7 +133,10 @@ def main():
     need_mb = max(128, game_bytes // 1048576 + 96)
     create_image(sd, size_mb=1 << (need_mb - 1).bit_length())
     m = QemuSDCardManager(sd)
-    push_tree(m, os.path.join(os.path.dirname(fw), "sd_content"))
+    fw_sd = os.path.join(os.path.dirname(fw), "sd_content")
+    if not os.path.isdir(fw_sd):
+        fw_sd = os.path.join(fw, "sd")          # fw-consola: the firmware's lang/ and fonts/
+    push_tree(m, fw_sd)
     for d in ("cores", "cores/scummvm", "roms", "roms/scummvm", "scummvm",
               f"scummvm/{args.id}", "data"):
         m.mkdir(d)
@@ -161,7 +168,23 @@ def main():
     tl = os.path.join(work, "boot.tl")
     with open(tl, "w") as fh:
         fh.write("4.0  press a\n5.0  press a\n")
-    fsyms = firmware_symbols(os.path.join(fw, "gw_retro_go.elf"))
+    # Without the firmware's ELF (fw-consola has none) the log is found in RAM by its first
+    # line, "Log started." (a QMP pmemsave of the AXI SRAM, DTCM and AHB SRAM).
+    fw_elf = os.path.join(fw, "gw_retro_go.elf")
+    fsyms = firmware_symbols(fw_elf) if os.path.exists(fw_elf) else {}
+
+    def ram_log(t):
+        data = b""
+        for a, n in ((0x20000000, 0x20000), (0x24000000, 0x100000), (0x30000000, 0x20000)):
+            f = os.path.join(t.tmpdir, "ram.bin")
+            t.qmp._cmd("pmemsave", val=a, size=n, filename=f)
+            with open(f, "rb") as fh:
+                data += fh.read()
+        k = data.find(b"Log started.")
+        return data[k:k + 65536].split(b"\0")[0].decode("latin1") if k >= 0 else ""
+
+    def get_log(t, b):
+        return read_log(b, fsyms, 65536) if fsyms else ram_log(t)
     esyms = nm(eng_elf)
     t = GwemuTarget(Image(bank1=os.path.join(fw, "qemu_bank1.bin"),
                           bank2=os.path.join(fw, "qemu_bank2.bin"),
@@ -181,7 +204,7 @@ def main():
         t0 = time.time()
         while time.time() - t0 < args.seconds:
             time.sleep(5)
-            log = read_log(b, fsyms, 65536) or log
+            log = get_log(t, b) or log
             if re.search(r"ScummVM: .*(error|cannot|no room)", expected_out(log), re.I):
                 break
             if pending and "ScummVM: version" in log:
@@ -192,7 +215,7 @@ def main():
             if args.until and re.search(args.until, log):
                 print(f"[run] log matched --until after {time.time() - t0:.0f} s")
                 break
-        log = read_log(b, fsyms, 65536) or log
+        log = get_log(t, b) or log
         on = sd_stats.get_var(b, esyms, "sd_onecmd") if "sd_onecmd" in esyms else None
         rdbuf = sd_stats.get_var(b, esyms, "sd_rdbuf") if "sd_rdbuf" in esyms else None
         rd = stats(b, esyms, "sd_rd_stats")
