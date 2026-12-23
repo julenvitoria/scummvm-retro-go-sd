@@ -552,3 +552,21 @@ with the same engine ids.
 `tools/host/` has the PC memory tools ([tools/host/README.md](tools/host/README.md)).
 
 </details>
+
+## License
+
+This project is free software under the **GNU General Public License, version 3 or (at your
+option) any later version** ([COPYING](COPYING)), the license of ScummVM, which it is built on.
+It comes with no warranty.
+
+Some parts have their own license:
+
+| Part | License |
+|---|---|
+| `contrib/sd_onecmd/` | MIT ([LICENSE](contrib/sd_onecmd/LICENSE)) |
+| `sdk/`: the glue between a core and the firmware, by Sylverb and the Retro-Go SD contributors | MIT ([sdk/LICENSE](sdk/LICENSE)), since [this commit](https://github.com/sylverb/game-and-watch-retro-go-sd/commit/a6abb9e05ae850144e967cc9183a568840664cc1) |
+| `sdk/include/Core/`: 23 other headers of the [Retro-Go SD firmware](https://github.com/sylverb/game-and-watch-retro-go-sd) | GPLv2, the firmware's |
+| `sdk/include/`: STM32 HAL, CMSIS, FatFs and the rest | their own ([sdk/LICENSE](sdk/LICENSE)) |
+| `src/third_party/` | minimp3: CC0; dr_flac and stb_vorbis: public domain or MIT; TLSF: BSD |
+
+The games are not included and belong to their owners.

@@ -565,3 +565,21 @@ los mismos ids de motor.
 ([tools/host/README.md](tools/host/README.md)).
 
 </details>
+
+## Licencia
+
+Este proyecto es software libre con la **Licencia Pública General de GNU, versión 3 o (a tu
+elección) cualquier versión posterior** ([COPYING](COPYING)), la misma de ScummVM, en el que se
+basa. No tiene ninguna garantía.
+
+Algunas partes tienen su propia licencia:
+
+| Parte | Licencia |
+|---|---|
+| `contrib/sd_onecmd/` | MIT ([LICENSE](contrib/sd_onecmd/LICENSE)) |
+| `sdk/`: el código que une un núcleo con el firmware, de Sylverb y los colaboradores de Retro-Go SD | MIT ([sdk/LICENSE](sdk/LICENSE)), desde [este cambio](https://github.com/sylverb/game-and-watch-retro-go-sd/commit/a6abb9e05ae850144e967cc9183a568840664cc1) |
+| `sdk/include/Core/`: otras 23 cabeceras del [firmware Retro-Go SD](https://github.com/sylverb/game-and-watch-retro-go-sd) | GPLv2, la del firmware |
+| `sdk/include/`: HAL de STM32, CMSIS, FatFs y el resto | la suya ([sdk/LICENSE](sdk/LICENSE)) |
+| `src/third_party/` | minimp3: CC0; dr_flac y stb_vorbis: dominio público o MIT; TLSF: BSD |
+
+Los juegos no están incluidos y son de sus dueños.
