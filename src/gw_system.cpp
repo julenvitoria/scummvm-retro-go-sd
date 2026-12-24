@@ -108,6 +108,13 @@ class GWCardFile {
 		free(s.buf);
 		s = Slot();
 	}
+	// the file closed and nothing else: the slot keeps its buffer for the next file (closeAll)
+	static void closeFile(Slot &s) {
+		plat_fclose(s.f);
+		s.owner = nullptr;
+		s.f = nullptr;
+		s.pos = s.stamp = s.bufAt = s.bufLen = 0;
+	}
 	Slot *slot() {
 		Slot *lru = &_slots[0];
 		for (auto &s : _slots) {
@@ -173,8 +180,14 @@ public:
 		for (auto &s : _slots)
 			if (s.owner) close(s);
 	}
+	// the same on the way out of the core, without touching the heap (rg_shutdown)
+	static void closeAll() {
+		for (auto &s : _slots)
+			if (s.owner) closeFile(s);
+	}
 };
 extern "C" void gw_card_files_drop(void) { GWCardFile::dropAll(); }
+extern "C" void gw_card_files_close(void) { GWCardFile::closeAll(); }
 GWCardFile::Slot GWCardFile::_slots[GW_CARD_OPEN];
 uint32 GWCardFile::_clock;
 

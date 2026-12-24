@@ -671,6 +671,7 @@ static const char *svm_version(void)
 
 static char g_game_path[160];                 /* the .scummvm file that was picked */
 void gw_card_files_drop(void);                /* src/gw_system.cpp */
+void gw_card_files_close(void);               /* the same, without a free(): see rg_shutdown */
 
 uint32_t plat_buttons(void)
 {
@@ -2087,11 +2088,16 @@ void plat_quit(void)
    reset), while the game's own Quit -- plat_quit above -- never did. The firmware calls this
    on the way out (odroid_system_shutdown, before it writes its settings and unmounts the
    card), so it now leaves the same way: the sound let go, every file on the card closed, the
-   log written with a last line saying how it got there. */
+   log written with a last line saying how it got there.
+   NO malloc() OR free() IN HERE: before calling this, odroid_system_switch_app() has put the
+   LCD back in RGB565 (lcd_setup_framebuffers), which zeroes the whole 300 KB of the LCD pool --
+   and half of that is one of our heap's pools (lcd_get_bonus_pool). Freeing the read-ahead
+   buffer of a file still open (a voice being played: Monkey Island 1 talkie, "Quit to menu"
+   in the middle of a line) walked into the zeroed blocks: a hard fault in tlsf_free. */
 static void rg_shutdown(void)
 {
 	audio_stop();
-	gw_card_files_drop();
+	gw_card_files_close();
 	if (g_shot_path[0] && g_last) {          /* (saved and left: the preview, before going) */
 		uint8_t *fb = (uint8_t *)lcd_get_active_buffer();
 		draw_frame(fb, g_last, g_last_pitch, g_last_w, g_last_h);
