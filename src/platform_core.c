@@ -685,7 +685,6 @@ static bool __attribute__((noinline)) input_loop(odroid_gamepad_state_t *js, odr
 {
 	if (setjmp(g_menu_back)) {
 		g_menu_back_set = false;
-		(void)odroid_system_get_stats(true);
 		odroid_audio_mute(false);
 		common_emu_state.pause_after_frames = 0;
 		common_emu_state.startup_frames = 0;
