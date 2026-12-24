@@ -1171,10 +1171,25 @@ static void mark_before_copy(void)
 	flash_know();
 	mark_game();
 }
+/* A precaution: should the data cache still hold something of the flash from before a copy, it
+   would be read instead of what has just been written. Never seen in this core. The whole
+   cache is 16 KB: written back and emptied.
+   (By set and way, as CMSIS' SCB_CleanInvalidateDCache.) */
+static void __attribute__((noinline)) dcache_empty(void)
+{
+	*(volatile uint32_t *)0xE000ED84 = 0;                      /* CSSELR: the L1 data cache */
+	__asm volatile("dsb");
+	uint32_t id = *(volatile uint32_t *)0xE000ED80;            /* CCSIDR: its sets and ways */
+	for (int32_t set = (id >> 13) & 0x7fff; set >= 0; set--)
+		for (int32_t way = (id >> 3) & 0x3ff; way >= 0; way--)
+			*(volatile uint32_t *)0xE000EF74 = (uint32_t)set << 5 | (uint32_t)way << 30;   /* DCCISW */
+	__asm volatile("dsb\n isb");
+}
 /* p: where a piece of the game is in the flash (NULL: it is not) */
 static const uint8_t *flash_seen(const uint8_t *p)
 {
 	if (p) {
+		dcache_empty();
 		g_flash_bits |= (uint32_t)(uintptr_t)p;
 		mark_game();
 	}
@@ -2210,6 +2225,7 @@ static void not_saved_message(bool refused)
 
 int svm_main(void)
 {
+	dcache_empty();                            /* (the engine's image may have just been copied) */
 	odroid_system_init(APPID_CORE, 22050);
 	odroid_system_emu_init(&rg_load, &rg_save, &rg_screenshot, &rg_shutdown, NULL, NULL, NULL);
 	g_previews_slow = plat_stat(PREVIEWS_ON).exists;
