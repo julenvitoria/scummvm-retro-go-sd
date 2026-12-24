@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <time.h>
+#include <setjmp.h>
 #include "odroid_system.h"
 #include "odroid_overlay.h"
 #include "odroid_input.h"
@@ -673,6 +674,34 @@ static char g_game_path[160];                 /* the .scummvm file that was pick
 void gw_card_files_drop(void);                /* src/gw_system.cpp */
 void gw_card_files_close(void);               /* the same, without a free(): see rg_shutdown */
 
+/* The firmware's menu does not look at whether the game was saved: "Save & Quit" leaves either
+   way, and the progress is lost without a word. So when a slot could not be written, rg_save()
+   says so and comes straight back here, out of the menu, instead of returning to it. By then
+   the menu has closed its dialogs; what it would still do on its way out is done below. No C++
+   frame is crossed: the engine's save has already returned. */
+static jmp_buf g_menu_back;
+static bool g_menu_back_set;
+static bool __attribute__((noinline)) input_loop(odroid_gamepad_state_t *js, odroid_dialog_choice_t *options)
+{
+	if (setjmp(g_menu_back)) {
+		g_menu_back_set = false;
+		(void)odroid_system_get_stats(true);
+		odroid_audio_mute(false);
+		common_emu_state.pause_after_frames = 0;
+		common_emu_state.startup_frames = 0;
+		common_emu_state.clear_frames = 0;
+		common_emu_state.skip_frames = 0;
+		common_emu_state.pause_frames = 0;
+		lcd_sleep_while_swap_pending();
+		lcd_clear_buffers();
+		return true;
+	}
+	g_menu_back_set = true;
+	common_emu_input_loop(js, options, &repaint);
+	g_menu_back_set = false;
+	return false;
+}
+
 uint32_t plat_buttons(void)
 {
 	pal_flush();
@@ -722,8 +751,9 @@ uint32_t plat_buttons(void)
 	   in there the files on the card are closed, to be opened again where they were when
 	   next read (GWCardFile), and the sound is taken up again. */
 	uint32_t t0 = HAL_GetTick();
-	common_emu_input_loop(&js, menu_options, &repaint);  /* PAUSE/SET menu, power, volume... */
-	bool away = HAL_GetTick() - t0 > 250;
+	bool not_saved = input_loop(&js, menu_options);      /* PAUSE/SET menu, power, volume... */
+	if (not_saved) memset(&js, 0, sizeof js);            /* (the buttons were for the menu) */
+	bool away = not_saved || HAL_GetTick() - t0 > 250;
 	/* (the game's own again, once the menu has been and gone. The firmware does not open it in
 	   the call that sees the button go down -- the palette put back right after that call was
 	   the game's by the time the menu came up, and the icon empty as before -- so: after a
@@ -1976,7 +2006,7 @@ static void find_game(const char *picked)
 /* ---------------------------------------------------------------- savestates */
 
 /* the Retro-Go PAUSE/SET menu's Save/Load and the power-off save (gw_system.cpp) */
-int gw_rg_save(const char *path);
+int gw_rg_save(const char *path);     /* 1: saved, 0: the game does not allow it now, -1: could not be written */
 int gw_rg_load(const char *path);
 int gw_rg_load_at_start(void);
 
@@ -1990,9 +2020,18 @@ static bool is_off_state(const char *path)
 	size_t n = strlen(path);
 	return n >= 8 && !strcasecmp(path + n - 8, "/off.sav");
 }
+static void not_saved_message(bool refused);
 static bool rg_save(const char *path)
 {
-	if (!path || !gw_rg_save(path)) return false;
+	if (!path) return false;
+	int saved = gw_rg_save(path);
+	if (saved <= 0) {
+		if (!is_off_state(path) && g_menu_back_set) {    /* (powering off: nobody is there to read it) */
+			not_saved_message(saved == 0);
+			longjmp(g_menu_back, 1);
+		}
+		return false;
+	}
 	if (is_off_state(path)) {
 		FILE *f = fopen(OFF_ID, "wb");
 		if (f) { fwrite(g_game_path, 1, strlen(g_game_path), f); fclose(f); }
@@ -2131,6 +2170,44 @@ static void message4(const char *a, const char *b, const char *c, const char *d)
 }
 static void message3(const char *a, const char *b, const char *c) { message4(a, b, c, NULL); }
 static void message(const char *text) { message3(text, NULL, NULL); }
+
+static void not_saved_message(bool refused)
+{
+	static const gw_i18n_entry_t no1[] = {
+		{ "en", "The game cannot be saved now." }, { "es", "Ahora no se puede guardar." },
+		{ "fr", "Sauvegarde impossible maintenant." }, { "de", "Speichern ist jetzt nicht moeglich." },
+		{ "it", "Ora non si puo salvare." }, { "pt", "Agora nao e possivel guardar." }, GW_I18N_END };
+	static const gw_i18n_entry_t no2[] = {
+		{ "en", "Wait for the line or the scene" }, { "es", "Espera a que acabe la frase" },
+		{ "fr", "Attendez la fin de la phrase" }, { "de", "Warte, bis der Satz oder die" },
+		{ "it", "Aspetta la fine della frase" }, { "pt", "Espera que acabe a frase" }, GW_I18N_END };
+	static const gw_i18n_entry_t no3[] = {
+		{ "en", "to end, and try again." }, { "es", "o la escena y vuelve a probar." },
+		{ "fr", "ou de la scene et reessayez." }, { "de", "Szene endet, und versuche es erneut." },
+		{ "it", "o della scena e riprova." }, { "pt", "ou a cena e tenta de novo." }, GW_I18N_END };
+	static const gw_i18n_entry_t failed1[] = {
+		{ "en", "The game could not be saved." }, { "es", "No se ha podido guardar." },
+		{ "fr", "La sauvegarde a echoue." }, { "de", "Speichern fehlgeschlagen." },
+		{ "it", "Salvataggio non riuscito." }, { "pt", "Nao foi possivel guardar." }, GW_I18N_END };
+	static const gw_i18n_entry_t failed2[] = {
+		{ "en", "Is the SD card full?" }, { "es", "Mira si la tarjeta SD esta llena." },
+		{ "fr", "La carte SD est-elle pleine ?" }, { "de", "Ist die SD-Karte voll?" },
+		{ "it", "La scheda SD e piena?" }, { "pt", "O cartao SD esta cheio?" }, GW_I18N_END };
+	static const gw_i18n_entry_t back[] = {
+		{ "en", "Back to the game" }, { "es", "Volver al juego" }, { "fr", "Retour au jeu" },
+		{ "de", "Zurueck zum Spiel" }, { "it", "Torna al gioco" }, { "pt", "Voltar ao jogo" }, GW_I18N_END };
+	const gw_i18n_entry_t *t[3] = { refused ? no1 : failed1, refused ? no2 : failed2, refused ? no3 : NULL };
+	odroid_dialog_choice_t opts[6], sep = ODROID_DIALOG_CHOICE_SEPARATOR, last = ODROID_DIALOG_CHOICE_LAST;
+	int n = 0;
+	for (int i = 0; i < 3; i++)
+		if (t[i]) opts[n++] = (odroid_dialog_choice_t){ -1, gw_i18n(t[i]), "", 0, NULL };
+	opts[n++] = sep;
+	int button = n;
+	opts[n++] = (odroid_dialog_choice_t){ 1, gw_i18n(back), "", 1, NULL };
+	opts[n] = last;
+	ui_clut();
+	odroid_overlay_dialog("ScummVM", opts, button, &repaint, 0);
+}
 
 int svm_main(void)
 {

@@ -538,8 +538,10 @@ static void generic_load_now() {
 extern "C" int gw_rg_save(const char *path) {
 	Common::strlcpy(g_rgPath, path, sizeof g_rgPath);
 	int ok = gw_engine_is("sky") && gw_sky_save ? gw_sky_save(RG_SLOT) : gw_engine_is("scumm") && gw_scumm_save ? gw_scumm_save(RG_SLOT) : generic_save(RG_SLOT);
-	if (!ok) plat_log("ScummVM: cannot save right now\n");
-	return ok;
+	if (ok) return 1;
+	bool refused = !g_engine || !g_engine->canSaveGameStateCurrently();
+	plat_log(refused ? "ScummVM: cannot save right now\n" : "ScummVM: the saved game could not be written\n");
+	return refused ? 0 : -1;
 }
 
 /* the firmware's load callback: the engine loads it at the start of its next loop (or, before
