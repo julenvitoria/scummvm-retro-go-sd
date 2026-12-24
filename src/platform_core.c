@@ -2219,7 +2219,10 @@ static void not_saved_message(bool refused)
 	int button = n;
 	opts[n++] = (odroid_dialog_choice_t){ 1, gw_i18n(back), "", 1, NULL };
 	opts[n] = last;
-	ui_clut();
+	/* over the game's picture, with the game's palette, as the menu it comes from (ui_clut()'s
+	   gave the picture behind it false colours) */
+	if (g_pal_seen) { lcd_sleep_while_swap_pending(); lcd_set_clut(g_hw, 256); }
+	else ui_clut();
 	odroid_overlay_dialog("ScummVM", opts, button, &repaint, 0);
 }
 
