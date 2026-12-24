@@ -680,11 +680,23 @@ void gw_card_files_close(void);               /* the same, without a free(): see
    the menu has closed its dialogs; what it would still do on its way out is done below. No C++
    frame is crossed: the engine's save has already returned. */
 static jmp_buf g_menu_back;
-static bool g_menu_back_set;
+static bool g_menu_back_set, g_menu_macro;
 static bool __attribute__((noinline)) input_loop(odroid_gamepad_state_t *js, odroid_dialog_choice_t *options)
 {
+	g_menu_macro = js->values[ODROID_INPUT_VOLUME];      /* PAUSE held: what saves is PAUSE + A, not the menu */
 	if (setjmp(g_menu_back)) {
 		g_menu_back_set = false;
+		if (g_menu_macro) {
+			/* The firmware did not get to note that PAUSE was part of PAUSE + A, and would
+			   open its menu when it is let go. It is shown the same buttons again: it knows
+			   that A has been dealt with (no second save), and notes it. */
+			if (common_emu_state.overlay == INGAME_OVERLAY_SAVE)     /* (its "saved" icon) */
+				common_emu_state.overlay = INGAME_OVERLAY_NONE;
+			odroid_gamepad_state_t held;
+			memset(&held, 0, sizeof held);
+			held.values[ODROID_INPUT_VOLUME] = held.values[ODROID_INPUT_A] = 1;
+			common_emu_input_loop(&held, options, &repaint);
+		}
 		odroid_audio_mute(false);
 		common_emu_state.pause_after_frames = 0;
 		common_emu_state.startup_frames = 0;
