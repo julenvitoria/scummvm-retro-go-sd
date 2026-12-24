@@ -8,30 +8,30 @@ La 1.4.1 y anteriores no pueden cargar cores desde `/cores/`.
 
 No incluye juegos ni los incluirá: usa los tuyos.
 
-## Versión actual: v1.0.4
+## Versión actual: v1.0.5
 
 | Fichero | Motor | Versión / id |
 |---|---|---|
 | `/cores/scummvm.bin` | loader | `L4` |
-| `/cores/scummvm/agos.svm` | agos | `1D2895C4` |
-| `/cores/scummvm/cge.svm` | cge | `A0673EBD` |
-| `/cores/scummvm/cine.svm` | cine | `828CAC98` |
-| `/cores/scummvm/cruise.svm` | cruise | `C00A3341` |
-| `/cores/scummvm/drascula.svm` | drascula | `C4AC4A0F` |
-| `/cores/scummvm/dreamweb.svm` | dreamweb | `2851C0A3` |
-| `/cores/scummvm/gob.svm` | gob | `445D2E28` |
-| `/cores/scummvm/kyra.svm` | kyra | `60A27744` |
-| `/cores/scummvm/lure.svm` | lure | `9120A613` |
-| `/cores/scummvm/neverhood.svm` | neverhood | `C41FB79B` |
-| `/cores/scummvm/queen.svm` | queen | `BEC4686B` |
-| `/cores/scummvm/saga.svm` | saga | `F57886B2` |
-| `/cores/scummvm/sci.svm` | sci | `31C3041F` |
-| `/cores/scummvm/scumm.svm` | scumm | `19E0DE8F` |
-| `/cores/scummvm/sky.svm` | sky | `E1723CCE` |
-| `/cores/scummvm/sword1.svm` | sword1 | `767A2D02` |
-| `/cores/scummvm/sword2.svm` | sword2 | `261B4F1E` |
-| `/cores/scummvm/teenagent.svm` | teenagent | `2D89BA5D` |
-| `/cores/scummvm/touche.svm` | touche | `471F9154` |
+| `/cores/scummvm/agos.svm` | agos | `7760A384` |
+| `/cores/scummvm/cge.svm` | cge | `78E431FD` |
+| `/cores/scummvm/cine.svm` | cine | `CFCC072D` |
+| `/cores/scummvm/cruise.svm` | cruise | `535097C1` |
+| `/cores/scummvm/drascula.svm` | drascula | `E6DB0394` |
+| `/cores/scummvm/dreamweb.svm` | dreamweb | `E6E2B2DB` |
+| `/cores/scummvm/gob.svm` | gob | `637F2856` |
+| `/cores/scummvm/kyra.svm` | kyra | `80B2D67F` |
+| `/cores/scummvm/lure.svm` | lure | `BC50F9DE` |
+| `/cores/scummvm/neverhood.svm` | neverhood | `93933EE7` |
+| `/cores/scummvm/queen.svm` | queen | `B7E75FB7` |
+| `/cores/scummvm/saga.svm` | saga | `D71D2131` |
+| `/cores/scummvm/sci.svm` | sci | `1D90DD5E` |
+| `/cores/scummvm/scumm.svm` | scumm | `7520EBC4` |
+| `/cores/scummvm/sky.svm` | sky | `3B67C395` |
+| `/cores/scummvm/sword1.svm` | sword1 | `0E01F8A3` |
+| `/cores/scummvm/sword2.svm` | sword2 | `13E4A21C` |
+| `/cores/scummvm/teenagent.svm` | teenagent | `2A9AD778` |
+| `/cores/scummvm/touche.svm` | touche | `4B470373` |
 | `/cores/scummvm/drascula.dat` | ScummVM data | `-` |
 | `/cores/scummvm/kyra.dat` | ScummVM data | `-` |
 | `/cores/scummvm/lure.dat` | ScummVM data | `-` |
