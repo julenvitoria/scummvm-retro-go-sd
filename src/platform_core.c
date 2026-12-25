@@ -2199,6 +2199,20 @@ static void message(const char *text) { message3(text, NULL, NULL); }
 
 static void not_saved_message(bool refused)
 {
+#ifdef GW_GOB_SCREEN                               /* (Gobliiins and Ween: never from Retro-Go's menu) */
+	static const gw_i18n_entry_t no1[] = {
+		{ "en", "This game is not saved here." }, { "es", "Este juego no se guarda aqui." },
+		{ "fr", "Ce jeu ne se sauvegarde pas ici." }, { "de", "Dieses Spiel speichert hier nicht." },
+		{ "it", "Questo gioco non si salva qui." }, { "pt", "Este jogo nao se guarda aqui." }, GW_I18N_END };
+	static const gw_i18n_entry_t no2[] = {
+		{ "en", "Use its own menu or" }, { "es", "Usa su propio menu o" },
+		{ "fr", "Utilisez son propre menu" }, { "de", "Nutze sein eigenes Menue" },
+		{ "it", "Usa il suo menu o" }, { "pt", "Usa o menu do jogo ou" }, GW_I18N_END };
+	static const gw_i18n_entry_t no3[] = {
+		{ "en", "its level codes." }, { "es", "sus codigos de nivel." },
+		{ "fr", "ou ses codes de niveau." }, { "de", "oder seine Levelcodes." },
+		{ "it", "i codici dei livelli." }, { "pt", "os codigos de nivel." }, GW_I18N_END };
+#else
 	static const gw_i18n_entry_t no1[] = {
 		{ "en", "The game cannot be saved now." }, { "es", "Ahora no se puede guardar." },
 		{ "fr", "Sauvegarde impossible maintenant." }, { "de", "Speichern ist jetzt nicht moeglich." },
@@ -2211,6 +2225,7 @@ static void not_saved_message(bool refused)
 		{ "en", "to end, and try again." }, { "es", "o la escena y vuelve a probar." },
 		{ "fr", "ou de la scene et reessayez." }, { "de", "Szene endet, und versuche es erneut." },
 		{ "it", "o della scena e riprova." }, { "pt", "ou a cena e tenta de novo." }, GW_I18N_END };
+#endif
 	static const gw_i18n_entry_t failed1[] = {
 		{ "en", "The game could not be saved." }, { "es", "No se ha podido guardar." },
 		{ "fr", "La sauvegarde a echoue." }, { "de", "Speichern fehlgeschlagen." },

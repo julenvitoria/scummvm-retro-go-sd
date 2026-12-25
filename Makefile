@@ -320,15 +320,21 @@ ifneq ($(ENGGFX_$(1)),)
 $(AB)/eng/$(1)/gw_system.o: src/gw_system.cpp src/platform.h Makefile | $(PATCHED)
 	@mkdir -p $$(dir $$@)
 	$(CROSS)g++ -c $(ARM_CXX) $(ENGGFX_$(1)) $$< -o $$@
+$(AB)/eng/$(1)/platform_core.o: src/platform_core.c src/platform.h src/pack.h src/svm_xip.h Makefile $(REDEF)
+	@mkdir -p $$(dir $$@)
+	$(CROSS)gcc -c $(ARM_C) -DSVM_ENGINE_IMAGE $(ENGGFX_$(1)) $$< -o $$@
+	$(CROSS)objcopy --redefine-syms=$(REDEF) $$@
+ARM_ENGOWN_$(1) := $$(patsubst $(AB)/eng/platform_core.o,$(AB)/eng/$(1)/platform_core.o,$(ARM_ENGOWN))
 ARM_COMMON_$(1) := $$(filter-out $(AB)/src/gw_system.cpp.o,$(ARM_COMMON)) $(AB)/eng/$(1)/gw_system.o
 else
+ARM_ENGOWN_$(1) := $(ARM_ENGOWN)
 ARM_COMMON_$(1) := $(ARM_COMMON)
 endif
-$(AB)/eng/$(1)/scummvm.elf: $(ARM_ENGOWN) $$(ARM_COMMON_$(1)) $$(ARM_ENG_$(1)) $(AB)/eng/$(1)/plugins.o ld/scummvm_engine.ld ld/hot_objects.ld
+$(AB)/eng/$(1)/scummvm.elf: $$(ARM_ENGOWN_$(1)) $$(ARM_COMMON_$(1)) $$(ARM_ENG_$(1)) $(AB)/eng/$(1)/plugins.o ld/scummvm_engine.ld ld/hot_objects.ld
 	@echo "  LINK $$@"
 	@$(CROSS)g++ $(MCU) -nostartfiles -T ld/scummvm_engine.ld -Lsdk/ld -Lld \
 	    -Wl,--gc-sections -Wl,--emit-relocs -Wl,--no-check-sections -Wl,-Map=$(AB)/eng/$(1)/scummvm.map \
-	    $(ARM_ENGOWN) $$(ARM_COMMON_$(1)) $$(ARM_ENG_$(1)) $(AB)/eng/$(1)/plugins.o -Wl,--start-group -lsupc++ -lc -lm -lgcc -Wl,--end-group -o $$@
+	    $$(ARM_ENGOWN_$(1)) $$(ARM_COMMON_$(1)) $$(ARM_ENG_$(1)) $(AB)/eng/$(1)/plugins.o -Wl,--start-group -lsupc++ -lc -lm -lgcc -Wl,--end-group -o $$@
 
 out/scummvm/$(1).svm: $(AB)/eng/$(1)/scummvm.elf tools/xip_pack.py
 	@mkdir -p $$(dir $$@)
