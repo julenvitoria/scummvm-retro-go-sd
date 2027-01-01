@@ -31,7 +31,7 @@ Repartido:
 de recursos en RAM. ScummVM además limita su caché de recursos a 400–550 KB en estos
 juegos (`setHeapThreshold`), y la purga sola.
 
-**Lo que hay en la consola para datos** (cifras del CLAUDE.md de la plantilla de sylver):
+**Lo que hay en la consola para datos** (cifras de la guía de la plantilla de sylver):
 
 | Zona | Tamaño | Uso previsto |
 |---|---:|---|

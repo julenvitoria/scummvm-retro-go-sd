@@ -1,6 +1,6 @@
 # Encargo: medir y decidir «SD en un comando» en ScummVM
 
-Para la conversación de Claude Code dedicada a esto. Repo `julenvitoria/scummvm-retro-go-sd`,
+Para la conversación dedicada a esto. Repo `julenvitoria/scummvm-retro-go-sd`,
 rama `sd-un-comando`. Lee primero `docs/sd-un-comando.md`, que explica el cambio, lo que se
 probó y lo que falta. Este documento dice cómo compilar, con qué juegos probar, cómo probar
 en gwemu y en la consola, y qué queda por hacer.
@@ -120,7 +120,7 @@ python3 tools/test/gwemu_sd_onecmd.py --fw <build del firmware> --dosat <checkou
 - Necesita una compilación del firmware (`qemu_bank1.bin`, `qemu_bank2.bin`, `extflash.bin`,
   `gw_retro_go.elf` y su `sd_content`).
 - Necesita también un checkout de DosAT, por sus `scripts/common`.
-- Necesita un gwemu actual (TIME en PC5; mira el `CLAUDE.md` de DosAT).
+- Necesita un gwemu actual (TIME en PC5; mira las normas del proyecto de DosAT).
 - Los temporales van a `build/gwemu-test/` y se borran al terminar.
 - gwemu no simula tiempos: lo que vale son las llamadas, sus tamaños y que los datos lleguen
   intactos.
@@ -173,7 +173,7 @@ tarjeta.
   - `git config user.name julenvitoria`
   - `git config user.email 36037023+julenvitoria@users.noreply.github.com`
   
-  **Sin** líneas Co-Authored-By ni de sesión, ni Claude como autor o committer.
+  **Sin** líneas Co-Authored-By ni de sesión, ni otro autor o committer.
 - El firmware no se toca.
 - Los temporales van dentro del proyecto (`build/`), nunca en `/tmp`, y se borran al
   terminar.
